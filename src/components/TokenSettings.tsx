@@ -83,7 +83,7 @@ export default function TokenSettings({ onError }: { onError: (message: string) 
         </div>;
       })}
     </div>
-    <p className="settings-help">{t('GitHub 建议使用细粒度令牌，并给予仓库内容的读写权限；Gitee 需勾选 projects（仓库读写）。用户名一般保持默认即可。')}</p>
+    <p className="settings-help">{t('GitHub 建议使用细粒度令牌：仓库内容的读写权限 + Workflow 权限（项目里含工作流文件时，推送必须有它）；Gitee 需勾选 projects（仓库读写）。用户名一般保持默认即可。')}</p>
     <p className="settings-help token-backend"><ShieldCheck size={13} />{backend}</p>
     {notice && <p className="settings-help token-backend" role="status"><Check size={13} />{notice}</p>}
   </section>;

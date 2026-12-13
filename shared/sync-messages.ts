@@ -118,7 +118,7 @@ export const SYNC_EN: Record<string, string> = {
   '令牌保存在系统钥匙串（Windows 凭据管理器），不写入任何配置文件。': 'Tokens are stored in the system keychain (Windows Credential Manager), never in a config file.',
   '系统钥匙串不可用：令牌已加密保存在本机，加密主密钥单独存放。': 'The system keychain is unavailable: tokens are encrypted on this machine and the encryption key is stored separately.',
   '系统钥匙串不可用：令牌只在本次运行期间保留，重启后需要重新填写。': 'The system keychain is unavailable: tokens are kept for this session only and must be entered again after a restart.',
-  'GitHub 建议使用细粒度令牌，并给予仓库内容的读写权限；Gitee 需勾选 projects（仓库读写）。用户名一般保持默认即可。': 'For GitHub, use a fine-grained token with read/write access to repository contents. For Gitee, select projects (repository read/write). The username can normally be left at its default.',
+  'GitHub 建议使用细粒度令牌：仓库内容的读写权限 + Workflow 权限（项目里含工作流文件时，推送必须有它）；Gitee 需勾选 projects（仓库读写）。用户名一般保持默认即可。': 'For GitHub, use a fine-grained token: read/write Contents permission plus the Workflows permission (required to push workflow files). For Gitee, select projects (repository read/write). The username can normally be left at its default.',
   'GitHub 代理': 'GitHub proxy',
   '代理只作用于 GitHub 的请求，Gitee 始终直连。仅当你推送 GitHub 超时或连不上时才需要。保存后，工具里所有访问 GitHub 的操作都会自动走代理。': 'The proxy only applies to GitHub requests; Gitee always connects directly. You only need it if GitHub pushes time out or fail to connect. Once saved, every GitHub request in the app goes through it automatically.',
   '启用': 'Enabled', '类型': 'Type', '代理地址': 'Proxy host', '代理端口': 'Proxy port',
