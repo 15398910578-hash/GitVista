@@ -8,9 +8,11 @@
 
 **Windows 内置 Git · 多仓库工作区 · 先预览再推送 · 迷你快捷提交 · 中文 / English · 12 套主题**
 
-[🌐 官网](https://sssjack.github.io/gitvista/) · [⬇️ 下载安装包](https://github.com/sssjack/gitvista/releases/latest) · [为什么用它](#为什么用它) · [开始使用](#开始使用) · [能力边界](#能力边界)
+> **本分支的改动**：按《Git 可视化管理工具 - 开发需求文档》改造，新增监控目录与仓库列表、初始化向导、操作日志、GitHub + Gitee 一键同步与令牌管理。来源、决策与验证方法见 [docs/sync-tool.md](docs/sync-tool.md)。日常使用双击 `启动GitVista.cmd`。
 
-[![Release](https://img.shields.io/github/v/release/sssjack/gitvista?label=release&color=3f5fd4)](https://github.com/sssjack/gitvista/releases/latest)
+[🌐 官网](https://github.com/15398910578-hash/GitVista) · [⬇️ 下载安装包](https://github.com/15398910578-hash/GitVista) · [为什么用它](#为什么用它) · [开始使用](#开始使用) · [能力边界](#能力边界)
+
+[![Release](https://img.shields.io/github/v/release/15398910578-hash/GitVista?label=release&color=3f5fd4)](https://github.com/15398910578-hash/GitVista)
 [![License](https://img.shields.io/badge/license-MIT-3f5fd4)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-3f5fd4)](#能力边界)
 
@@ -32,29 +34,29 @@
 
 **那它有什么不一样？** 三件事，别的客户端要么没做，要么做得不够好：
 
-| 你可能受过的苦 | GitVista 怎么做 |
-| --- | --- |
-| 好几个项目来回切窗口看 git 状态 | **打开父文件夹，子仓库全认出来。** 状态和历史放一屏，批量拉取，每个仓库单独报结果 |
+| 你可能受过的苦                   | GitVista 怎么做                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 好几个项目来回切窗口看 git 状态  | **打开父文件夹，子仓库全认出来。** 状态和历史放一屏，批量拉取，每个仓库单独报结果                     |
 | 手快点了推送，事后才发现推错东西 | **推送前先给你一份清单。** 待推送的提交、暂存内容、目标远端都列出来；看完了内容又变了，会请你再看一遍 |
-| 只想提交一下，却要开一个大窗口 | **桌面边上一小条就够了。** 迷你横条支持快捷提交、拉取、推送预览，不用时磁吸收起，不占地方 |
+| 只想提交一下，却要开一个大窗口   | **桌面边上一小条就够了。** 迷你横条支持快捷提交、拉取、推送预览，不用时磁吸收起，不占地方             |
 
 ## 和常见 Git 客户端比一比
 
 下表按各产品公开资料整理，只对比公开、可验证的能力。GitVista 的位置很明确：**把本地 Git 操作做到顺手，不碰托管平台集成。**
 
-| 能力 | **GitVista** | GitHub Desktop | Sourcetree | GitKraken | Fork | TortoiseGit |
-| --- | --- | --- | --- | --- | --- | --- |
-| 价格 / 授权 | ✅ **免费 · MIT 开源** | 免费 | 免费 | 免费版 + 付费档 | 付费，有试用 | 免费开源 |
-| 内置 Git，免装免配 | ✅ **Windows 内置 MinGit 2.47.1；macOS 使用本机 Git** | 内置但隐藏 | 常需手动指向外部 Git | 倾向用系统 Git | 用系统 Git | 需自行装 Git for Windows |
-| 多仓库统一工作区 | ✅ **打开父目录自动发现，按仓库报结果** | ✗ | ✗ | ◐ 部分 | ✗ | ✗ |
-| 推送前逐项预览 | ✅ **列提交 + 暂存内容，内容变了要重确认** | ◐ | ✗ | ◐ | ◐ | ✗ |
-| 桌面迷你快捷入口 | ✅ **快捷提交 / 拉取 / 推送预览，可磁吸收起** | ✗ | ✗ | ✗ | ✗ | ✗ |
-| 免注册、免登录 | ✅ **无需账号，打开即用** | 需 GitHub 账号 | ✅ | 需账号 | ✅ | ✅ |
-| 界面语言 / 主题 | ✅ **中 / English；12 套主题；4 档字号** | 跟随系统 | 跟随系统 | 多主题 | 多主题 | 跟随系统 |
-| 大仓库分页与内存预算 | ✅ **分页 + 可见区渲染 + 取消过期读取** | ◐ | ◐ | ◐ | ◐ | ✗ |
-| 公开资源占用实测报告 | ✅ **含测试机配置、场景、采样方法与局限性** | ✗ | ✗ | ✗ | ✗ | ✗ |
-| 代码审查 / PR / Issue 集成 | ✗ 专注本地 Git | ✅ | ◐ | ✅ | ◐ | ✗ |
-| Linux / macOS | ◐ macOS 支持 Apple Silicon / Intel；暂无 Linux | ✅ | ✅ | ✅ | ✅ | ✗ |
+| 能力                       | **GitVista**                                         | GitHub Desktop | Sourcetree           | GitKraken       | Fork         | TortoiseGit              |
+| -------------------------- | ---------------------------------------------------- | -------------- | -------------------- | --------------- | ------------ | ------------------------ |
+| 价格 / 授权                | ✅ **免费 · MIT 开源**                                | 免费           | 免费                 | 免费版 + 付费档 | 付费，有试用 | 免费开源                 |
+| 内置 Git，免装免配         | ✅ **Windows 内置 MinGit 2.47.1；macOS 使用本机 Git** | 内置但隐藏     | 常需手动指向外部 Git | 倾向用系统 Git  | 用系统 Git   | 需自行装 Git for Windows |
+| 多仓库统一工作区           | ✅ **打开父目录自动发现，按仓库报结果**               | ✗              | ✗                    | ◐ 部分          | ✗            | ✗                        |
+| 推送前逐项预览             | ✅ **列提交 + 暂存内容，内容变了要重确认**            | ◐              | ✗                    | ◐               | ◐            | ✗                        |
+| 桌面迷你快捷入口           | ✅ **快捷提交 / 拉取 / 推送预览，可磁吸收起**         | ✗              | ✗                    | ✗               | ✗            | ✗                        |
+| 免注册、免登录             | ✅ **无需账号，打开即用**                             | 需 GitHub 账号 | ✅                    | 需账号          | ✅            | ✅                        |
+| 界面语言 / 主题            | ✅ **中 / English；12 套主题；4 档字号**              | 跟随系统       | 跟随系统             | 多主题          | 多主题       | 跟随系统                 |
+| 大仓库分页与内存预算       | ✅ **分页 + 可见区渲染 + 取消过期读取**               | ◐              | ◐                    | ◐               | ◐            | ✗                        |
+| 公开资源占用实测报告       | ✅ **含测试机配置、场景、采样方法与局限性**           | ✗              | ✗                    | ✗               | ✗            | ✗                        |
+| 代码审查 / PR / Issue 集成 | ✗ 专注本地 Git                                       | ✅              | ◐                    | ✅               | ◐            | ✗                        |
+| Linux / macOS              | ◐ macOS 支持 Apple Silicon / Intel；暂无 Linux       | ✅              | ✅                    | ✅               | ✅            | ✗                        |
 
 ✅ 支持 · ◐ 部分支持或需额外条件 · ✗ 不支持
 
@@ -73,17 +75,18 @@
 它直接调用 Git，不需要你再启动数据库或部署独立后端。代码阅读和仓库分析在本地完成；拉取、推送仍通过你配置的远端与认证方式。
 
 ## 下载安装
+> 本仓库的发布包需要自行构建：克隆后在项目目录执行 `npm ci && npm run build`，再用 electron-builder 打包；或到 [Releases](https://github.com/15398910578-hash/GitVista/releases) 查看已发布版本。
 
-**最新版本：[GitVista 0.9.8](https://github.com/sssjack/gitvista/releases/latest)**
+**最新版本：[GitVista 0.9.8](https://github.com/15398910578-hash/GitVista/releases/latest)**
 
-| 下载 | 大小 | 适合谁 |
-| --- | ---: | --- |
-| [**安装版** `GitVista-0.9.8-Setup-x64.exe`](https://github.com/sssjack/gitvista/releases/download/v0.9.8/GitVista-0.9.8-Setup-x64.exe) | 121 MiB | **推荐。** 有安装向导，可选安装目录，自动建桌面快捷方式 |
-| [**便携版** `GitVista-0.9.8-Windows-x64.exe`](https://github.com/sssjack/gitvista/releases/download/v0.9.8/GitVista-0.9.8-Windows-x64.exe) | 121 MiB | 放 U 盘带走，或不想动注册表 |
-| [**Mac · Apple Silicon** `GitVista-0.9.8-macOS-arm64.dmg`](https://github.com/sssjack/gitvista/releases/download/v0.9.8/GitVista-0.9.8-macOS-arm64.dmg) | 122.07 MiB | M 系列芯片，macOS 13 或更新版本 |
-| [**Mac · Intel** `GitVista-0.9.8-macOS-x64.dmg`](https://github.com/sssjack/gitvista/releases/download/v0.9.8/GitVista-0.9.8-macOS-x64.dmg) | 127.31 MiB | Intel 芯片，macOS 13 或更新版本 |
+| 下载                                                                                                                                                    | 大小       | 适合谁                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------:| ------------------------------------------------------- |
+| [**安装版** `GitVista-0.9.8-Setup-x64.exe`](https://github.com/15398910578-hash/GitVista/releases/download/v0.9.8/GitVista-0.9.8-Setup-x64.exe)                  | 121 MiB    | **推荐。** 有安装向导，可选安装目录，自动建桌面快捷方式 |
+| [**便携版** `GitVista-0.9.8-Windows-x64.exe`](https://github.com/15398910578-hash/GitVista/releases/download/v0.9.8/GitVista-0.9.8-Windows-x64.exe)              | 121 MiB    | 放 U 盘带走，或不想动注册表                             |
+| [**Mac · Apple Silicon** `GitVista-0.9.8-macOS-arm64.dmg`](https://github.com/15398910578-hash/GitVista/releases/download/v0.9.8/GitVista-0.9.8-macOS-arm64.dmg) | 122.07 MiB | M 系列芯片，macOS 13 或更新版本                         |
+| [**Mac · Intel** `GitVista-0.9.8-macOS-x64.dmg`](https://github.com/15398910578-hash/GitVista/releases/download/v0.9.8/GitVista-0.9.8-macOS-x64.dmg)             | 127.31 MiB | Intel 芯片，macOS 13 或更新版本                         |
 
-[查看全部版本](https://github.com/sssjack/gitvista/releases) · [官网](https://sssjack.github.io/gitvista/)
+[查看全部版本](https://github.com/15398910578-hash/GitVista/releases) · [官网](https://github.com/15398910578-hash/GitVista)
 
 > 两个 Windows 包都内置 Git，**装完就能用，不需要先装 Git for Windows。**
 >
@@ -91,7 +94,7 @@
 
 ### 想先看看长什么样
 
-[官网](https://sssjack.github.io/gitvista/) 有完整的功能说明、实测报告和使用教程，右上角还能切换明亮 / 深色主题。
+[官网](https://github.com/15398910578-hash/GitVista) 有完整的功能说明、实测报告和使用教程，右上角还能切换明亮 / 深色主题。
 
 ## 开始使用
 
@@ -110,7 +113,7 @@ Mac 版需要 Git：先在终端运行 `git --version`。尚未安装时运行 `
 在 Windows、Node.js 22 或更新版本的兼容环境中：
 
 ```powershell
-git clone https://github.com/sssjack/gitvista.git
+git clone https://github.com/15398910578-hash/GitVista.git
 cd gitvista
 npm ci
 npm run package
@@ -137,7 +140,7 @@ npm run package:mac              # Apple Silicon + Intel，DMG 和 ZIP
 npm run package:mac -- --arm64   # 只构建 Apple Silicon；Intel 用 --x64
 ```
 
-成功产物位于 `release/macos-<版本>-<构建标识>/`，不同构建分别保留。GitHub Actions 的 [macOS packages](https://github.com/sssjack/gitvista/actions/workflows/macos.yml) 会在两种芯片的原生 macOS 环境中构建并验证启动。Windows 的安装和清理脚本仅用于 Windows。
+成功产物位于 `release/macos-<版本>-<构建标识>/`，不同构建分别保留。GitHub Actions 的 [macOS packages](https://github.com/15398910578-hash/GitVista/actions/workflows/macos.yml) 会在两种芯片的原生 macOS 环境中构建并验证启动。Windows 的安装和清理脚本仅用于 Windows。
 
 ## 日常怎么用
 
@@ -171,12 +174,12 @@ npm run package:mac -- --arm64   # 只构建 Apple Silicon；Intel 用 --x64
 
 ### 4. 获取、拉取、推送，三个动作各有分工
 
-| 动作 | 通俗解释 |
-| --- | --- |
-| Fetch / 获取 | 先看看远端有什么新东西，更新远端引用 |
-| Pull / 拉取 | 把远端变化整合到当前分支；默认仅快进，分叉时停下来 |
-| Commit / 提交 | 给本地修改留一个可追溯的版本 |
-| Push / 推送 | 把本地提交送到配置好的远端 |
+| 动作          | 通俗解释                                           |
+| ------------- | -------------------------------------------------- |
+| Fetch / 获取  | 先看看远端有什么新东西，更新远端引用               |
+| Pull / 拉取   | 把远端变化整合到当前分支；默认仅快进，分叉时停下来 |
+| Commit / 提交 | 给本地修改留一个可追溯的版本                       |
+| Push / 推送   | 把本地提交送到配置好的远端                         |
 
 工具箱还提供分支、标签、Stash、合并、普通变基、拣选、反向提交、重置、工作树、补丁和子模块操作。破坏性动作有确认，强制推送使用 `--force-with-lease`。
 
@@ -208,22 +211,22 @@ GitVista 基于 Electron，带有浏览器运行时。它免部署、少配置�
 
 ### 越用越大，哪些会自动处理？
 
-| 内容 | 处理方式 |
-| --- | --- |
-| 临时 Git 索引和预览对象 | 独立事务目录，正常结束回收；有所有权标记的安全遗留可恢复处理 |
-| 读取任务 | 合并相同查询，取消过期读取；全局进程、单仓库读取和输出缓冲均有预算 |
-| 历史与源码显示 | 有限分页、可见区域渲染、当前页解析，不无限追加界面内容 |
-| 旧安装和打包产物 | 校验成功后按归属清单清理；运行中的旧版和额外用户文件保留 |
-| 本地验证产物 | 统一标记目录，按保留规则、年龄和预算维护 |
-| 用户仓库的 `.git` 历史 | 属于用户数据，不为"瘦身"激进删除 |
-| npm / Electron / Playwright 全局缓存 | 属于构建机器共享缓存，不由应用启动时擅自清空 |
+| 内容                                 | 处理方式                                                           |
+| ------------------------------------ | ------------------------------------------------------------------ |
+| 临时 Git 索引和预览对象              | 独立事务目录，正常结束回收；有所有权标记的安全遗留可恢复处理       |
+| 读取任务                             | 合并相同查询，取消过期读取；全局进程、单仓库读取和输出缓冲均有预算 |
+| 历史与源码显示                       | 有限分页、可见区域渲染、当前页解析，不无限追加界面内容             |
+| 旧安装和打包产物                     | 校验成功后按归属清单清理；运行中的旧版和额外用户文件保留           |
+| 本地验证产物                         | 统一标记目录，按保留规则、年龄和预算维护                           |
+| 用户仓库的 `.git` 历史               | 属于用户数据，不为"瘦身"激进删除                                   |
+| npm / Electron / Playwright 全局缓存 | 属于构建机器共享缓存，不由应用启动时擅自清空                       |
 
 旧版留下且无法确认归属的目录、可能用于恢复提交的索引会保守保留。自动清理的目标是收拾自己产生的垃圾，不是替你决定哪些文件"看起来没用"。
 
 ## 开发
 
 ```powershell
-git clone https://github.com/sssjack/gitvista.git
+git clone https://github.com/15398910578-hash/GitVista.git
 cd gitvista
 npm ci
 npm run dev
@@ -231,17 +234,17 @@ npm run dev
 
 开发服务只监听 `127.0.0.1:5179`。修改主进程或预加载脚本后，需要重新构建并重启。
 
-| 命令 | 用途 |
-| --- | --- |
-| `npm run dev` | 启动开发环境 |
-| `npm run typecheck` | 检查 TypeScript 类型 |
-| `npm run build` | 构建前端和 Electron 主进程 |
-| `npm run package:dir` | 生成可直接运行的解压程序 |
-| `npm run package` | 在 Windows 生成安装器和便携包；在 Mac 生成双架构 DMG / ZIP |
-| `npm run package:mac -- --arm64` | 在 Mac 上生成 Apple Silicon 包（Intel 使用 `--x64`） |
-| `npm run install:local` | 安装到本机并更新桌面快捷方式 |
-| `npm run clean:artifacts` | 安全清理项目构建及验证产物 |
-| `npm run validation:run -- <分组> node <本地脚本>` | 在带归属标记的目录中运行本地验证 |
+| 命令                                               | 用途                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------- |
+| `npm run dev`                                      | 启动开发环境                                               |
+| `npm run typecheck`                                | 检查 TypeScript 类型                                       |
+| `npm run build`                                    | 构建前端和 Electron 主进程                                 |
+| `npm run package:dir`                              | 生成可直接运行的解压程序                                   |
+| `npm run package`                                  | 在 Windows 生成安装器和便携包；在 Mac 生成双架构 DMG / ZIP |
+| `npm run package:mac -- --arm64`                   | 在 Mac 上生成 Apple Silicon 包（Intel 使用 `--x64`）       |
+| `npm run install:local`                            | 安装到本机并更新桌面快捷方式                               |
+| `npm run clean:artifacts`                          | 安全清理项目构建及验证产物                                 |
+| `npm run validation:run -- <分组> node <本地脚本>` | 在带归属标记的目录中运行本地验证                           |
 
 预览清理计划：
 
@@ -255,13 +258,13 @@ Windows 打包会获取并验证 MinGit 2.47.1；macOS 不携带 Windows Git，�
 
 ### 代码在哪里
 
-| 目录 | 职责 |
-| --- | --- |
+| 目录        | 职责                                     |
+| ----------- | ---------------------------------------- |
 | `electron/` | 窗口、Git 调用、任务调度、事务与缓存维护 |
-| `src/` | React 工作台、差异/历史阅读、迷你面板 |
-| `shared/` | 类型、设置约定、中英文文案 |
-| `scripts/` | 构建、安装、产物清理 |
-| `docs/` | 说明、截图和资源实测报告 |
+| `src/`      | React 工作台、差异/历史阅读、迷你面板    |
+| `shared/`   | 类型、设置约定、中英文文案               |
+| `scripts/`  | 构建、安装、产物清理                     |
+| `docs/`     | 说明、截图和资源实测报告                 |
 
 ## 能力边界
 
@@ -286,7 +289,7 @@ Windows 打包会获取并验证 MinGit 2.47.1；macOS 不携带 Windows Git，�
 
 ## 参与贡献
 
-用着不顺手、发现 bug、想要什么功能，都欢迎开 [Issue](https://github.com/sssjack/gitvista/issues) 说一声。觉得还行的话，点个 ⭐ 让更多人看到。
+用着不顺手、发现 bug、想要什么功能，都欢迎开 [Issue](https://github.com/15398910578-hash/GitVista/issues) 说一声。觉得还行的话，点个 ⭐ 让更多人看到。
 
 ## 许可证
 

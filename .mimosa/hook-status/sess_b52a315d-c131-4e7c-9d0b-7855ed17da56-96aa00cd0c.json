@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "mimosa-hook-status/v1",
+  "recordedAt": "2026-12-13T05:44:08.446Z",
+  "sessionId": "sess_b52a315d-c131-4e7c-9d0b-7855ed17da56",
+  "event": "PostToolUse",
+  "toolName": "Edit",
+  "file": "C:/Users/15398/.zcode/cli/memories/projects/git-c686263acea9afba/memory/git-tool-decisions.md",
+  "outcome": "clear",
+  "coverage": "complete",
+  "findingCount": 0,
+  "durationMs": 3,
+  "hostState": "hook_complete",
+  "reportHint": ".mimosa/reports/"
+}

@@ -15,6 +15,13 @@ import { clearCredentials, credentialUrl, rememberCredentials, validateCredentia
 import type { DesktopCommand, GitLogResult } from '../shared/types';
 import type { WorkspaceBatch, WorkspaceOverview, WorkspaceProgress, WorkspacePushPlan, WorkspaceScan } from '../shared/types';
 import { discoverRepositories, hasGitMarker, scanWorkspace, workspaceDirectory, readWorkspaceDirectory, readWorkspaceFile } from './workspace-service';
+import { matchPathRules } from './path-rules';
+import { MonitorService } from './monitor-service';
+import { SyncConfigStore } from './sync-config';
+import { SyncService } from './sync-service';
+import { clearOpLog, onOpLogEvent, opLogEntries } from './op-log';
+import { ignoreTemplates, initialize as initializeFolder, previewInit } from './init-service';
+import type { InitRequest, SyncConfig, SyncConfigPatch, SyncPlan } from '../shared/types';
 
 /**
  * 主进程的对话框与错误信息跟随界面语言。
@@ -27,7 +34,13 @@ function applyLanguage(language: AppSettings['language']): void {
 function localized(error: unknown): Error {
   const text = error instanceof Error ? error.message : String(error);
   const failure = /^Git 操作失败（(.+)，退出码 (-?\d+)）：([\s\S]*)$/.exec(text);
-  return new Error(failure ? msgf('Git 操作失败（{0}，退出码 {1}）：{2}', failure[1], failure[2], failure[3]) : msg(text));
+  // 平台绑定相关的两条报错带着平台名，按句式翻译后再把名字填回去。
+  const unbound = /^尚未绑定 (\S+) 远程。$/.exec(text);
+  const missingUrl = /^请填写 (\S+) 远程地址。$/.exec(text);
+  return new Error(failure ? msgf('Git 操作失败（{0}，退出码 {1}）：{2}', failure[1], failure[2], failure[3])
+    : unbound ? msgf('尚未绑定 {0} 远程。', unbound[1])
+    : missingUrl ? msgf('请填写 {0} 远程地址。', missingUrl[1])
+    : msg(text));
 }
 
 let window: BrowserWindow | null = null;
@@ -55,6 +68,12 @@ const miniRendererUrlMatches = devUrl ? () => false : createRendererUrlValidator
 const repoKey = (value: string) => path.resolve(value).toLowerCase();
 const readRequests = new Map<string, AbortController>();
 let resourceTimer: NodeJS.Timeout | undefined;
+// 多平台同步工具：配置存储、监控服务、令牌与同步服务、自动刷新计时器。
+let syncStore: SyncConfigStore;
+let sync: SyncService;
+let monitor: MonitorService | undefined;
+let autoRefreshTimer: NodeJS.Timeout | undefined;
+let lastFocusRefresh = 0;
 app.commandLine.appendSwitch('disk-cache-size', String(32 * 1024 * 1024));
 
 async function readQuery(surface: 'main' | 'mini', repo: string, query: import('../shared/types').GitQuery, requestKey?: unknown) {
@@ -72,9 +91,11 @@ function pruneSessionMetadata(): void {
   for (const [id, plan] of workspacePlans) if (Date.now() - plan.created > 600_000) workspacePlans.delete(id);
   if (activeOperations) return;
   const locations = new Set(settings.repos.map(entry => repoKey(entry.path)));
+  // 监控目录及其中的仓库始终视为「已打开」，不随最近列表的清理而失去授权。
+  const watching = new Set(syncStore.current.watchFolders.map(folder => repoKey(folder)));
   for (const root of workspaceRepositories.keys()) if (!locations.has(root) && !workspaceRuns.has(root)) workspaceRepositories.delete(root);
-  for (const root of approvedWorkspaces) if (!locations.has(root) && !workspaceRuns.has(root)) approvedWorkspaces.delete(root);
-  const members = new Set([...workspaceRepositories.values()].flatMap(entries => entries.map(entry => repoKey(entry.path))));
+  for (const root of approvedWorkspaces) if (!locations.has(root) && !workspaceRuns.has(root) && !watching.has(root)) approvedWorkspaces.delete(root);
+  const members = new Set([...(monitor?.snapshot().repos || []).map(repo => repoKey(repo.path)), ...[...workspaceRepositories.values()].flatMap(entries => entries.map(entry => repoKey(entry.path)))]);
   for (const repo of approvedRepos) if (!locations.has(repo) && !members.has(repo)) approvedRepos.delete(repo);
 }
 
@@ -279,6 +300,52 @@ function actionSummary(action: GitAction) {
     action.ref && msgf('引用：{0}', action.ref), action.name && msgf('名称：{0}', action.name), action.mode && msgf('模式：{0}', action.mode),
     action.paths?.length && msgf('文件：{0}', action.paths.join('、')), action.path && msgf('路径：{0}', action.path),
   ].filter(Boolean).join('\n');
+}
+function requireMonitor(): MonitorService {
+  if (!monitor) throw new Error('监控服务尚未就绪，请稍后重试。');
+  return monitor;
+}
+function requireSync(): SyncService {
+  if (!sync) throw new Error('同步服务尚未就绪，请稍后重试。');
+  return sync;
+}
+/** 强制推送会用本地历史覆盖远端，属于危险操作：除了界面上的二次确认，主进程再确认一次。 */
+async function confirmForcePush(repo: string, platforms: string[]): Promise<void> {
+  const confirmed = await dialog.showMessageBox(window!, {
+    type: 'warning', title: msg('确认强制推送'), message: msg('用本地历史覆盖远程分支？远端上本地没有的提交会丢失。'),
+    detail: `${msg('仓库')}：${repo}\n${msg('平台')}：${platforms.join('、')}`, buttons: [msg('取消'), msg('强制推送')], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  if (confirmed.response !== 1) throw new Error('已取消操作。');
+}
+/** 初始化向导只允许操作主进程自己列出的「待初始化文件夹」，路径必须位于监控目录之内。 */
+function requirePlainFolder(value: unknown): string {
+  if (typeof value !== 'string' || !path.isAbsolute(value) || /[\0\r\n]/.test(value)) throw new Error('请选择监控目录中的文件夹。');
+  const target = path.resolve(value);
+  if (!(monitor?.snapshot().plain || []).some(folder => repoKey(folder.path) === repoKey(target))) throw new Error('此文件夹不在监控目录的待初始化列表中，请刷新后重试。');
+  return target;
+}
+/** 配置生效后的收尾：授权监控目录与已绑定的仓库，并按设置安排自动刷新。 */
+function applySyncConfig(config: SyncConfig): void {
+  for (const folder of config.watchFolders) approvedWorkspaces.add(repoKey(folder));
+  for (const repository of Object.keys(config.repos)) approvedRepos.add(repoKey(repository));
+  clearInterval(autoRefreshTimer);
+  autoRefreshTimer = undefined;
+  if (config.settings.autoRefresh) {
+    autoRefreshTimer = setInterval(() => { if (!monitor?.snapshot().refreshing) void monitor?.refresh('auto').catch(() => undefined); }, config.settings.autoRefreshMinutes * 60_000);
+    autoRefreshTimer.unref();
+  }
+}
+async function updateSyncConfig(patch: SyncConfigPatch): Promise<SyncConfig> {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('同步配置不正确。');
+  let added: string | undefined;
+  if (patch.addFolder !== undefined) {
+    if (typeof patch.addFolder !== 'string' || !path.isAbsolute(patch.addFolder)) throw new Error('请选择有效的监控目录。');
+    // 与「打开多仓库工作区」同一套校验：普通目录，不能是磁盘根目录、.git 或符号链接。
+    added = await workspaceDirectory(patch.addFolder);
+  }
+  const config = await syncStore.apply({ ...(added !== undefined ? { addFolder: added } : {}), ...(patch.removeFolder !== undefined ? { removeFolder: patch.removeFolder } : {}), ...(patch.settings ? { settings: patch.settings } : {}), ...(patch.proxy ? { proxy: patch.proxy } : {}), ...(patch.rules ? { rules: patch.rules } : {}) });
+  if (added !== undefined || patch.removeFolder !== undefined) void requireMonitor().refresh('config').catch(() => undefined);
+  return config;
 }
 function trustedSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, allowMini = false) {
   const target = event.sender === window?.webContents ? window : allowMini && event.sender === miniWindow?.webContents ? miniWindow : null;
@@ -485,6 +552,58 @@ function installHandlers() {
     if (relation.startsWith('..') || path.isAbsolute(relation) || relation.split(path.sep).includes('.git')) throw new Error('只能打开仓库内部文件。');
     shell.showItemInFolder(realDestination);
   });
+  // ===== 多平台同步工具：监控目录、操作日志、初始化向导 =====
+  handle('gv:monitor:snapshot', () => requireMonitor().snapshot());
+  handle('gv:monitor:refresh', () => requireMonitor().refresh('manual'));
+  handle('gv:sync:config', () => syncStore.current);
+  handle('gv:sync:config:update', patch => updateSyncConfig(patch));
+  handle('gv:sync:pick-folder', () => chooseDirectory(msg('选择要监控的目录')));
+  handle('gv:oplog:list', () => opLogEntries());
+  handle('gv:oplog:clear', () => { clearOpLog(); });
+  handle('gv:init:templates', () => ignoreTemplates());
+  handle('gv:init:preview', (target, templateId) => previewInit(requirePlainFolder(target), templateId));
+  handle('gv:init:run', async (target, request: InitRequest) => {
+    const entry = await withOperation(() => initializeFolder(requirePlainFolder(target), request));
+    const registered = await registerRepo(entry.path);
+    void requireMonitor().refresh('config').catch(() => undefined);
+    return registered;
+  });
+  // ===== 令牌与双平台同步 =====
+  handle('gv:sync:tokens', () => requireSync().tokens());
+  handle('gv:sync:token:set', (platform, username, token) => requireSync().setToken(platform, username, token));
+  handle('gv:sync:token:clear', platform => requireSync().clearToken(platform));
+  handle('gv:sync:token:test', platform => requireSync().testToken(platform));
+  handle('gv:sync:proxy:test', () => requireSync().testProxy());
+  handle('gv:sync:proxy:detect', () => requireSync().detectSystemProxy());
+  handle('gv:sync:repo:proxy', async (repo, proxy) => {
+    requireRepo(repo);
+    if (proxy !== null && (typeof proxy !== 'object' || typeof proxy.host !== 'string' || typeof proxy.port !== 'number')) throw new Error('代理设置不正确。');
+    await requireSync().setRepoProxy(repo, proxy as import('../shared/types').ProxySetting | null);
+    return requireSync().overview(repo);
+  });
+  handle('gv:sync:rules:matches', () => {
+    const rules = syncStore.current.rules;
+    if (!rules.length) return [];
+    return rules.map(rule => ({ rule: rule.pathPattern, platforms: [...rule.platforms], repos: requireMonitor().snapshot().repos.filter(repo => {
+      const match = matchPathRules(rules, repo.path);
+      return !!match && match.rule === rule.pathPattern;
+    }).map(repo => repo.path) }));
+  });
+  handle('gv:sync:overview', async repo => { requireRepo(repo); return requireSync().overview(repo); });
+  handle('gv:sync:bind', async (repo, binding) => { requireRepo(repo); return withOperation(() => requireSync().bind(repo, binding)); });
+  handle('gv:sync:unbind', async (repo, platform) => { requireRepo(repo); return withOperation(() => requireSync().unbind(repo, platform)); });
+  handle('gv:sync:run', async plan => {
+    if (!plan || typeof plan !== 'object' || typeof plan.repo !== 'string' || typeof plan.id !== 'string' || !plan.id || plan.id.length > 100 || !Array.isArray(plan.targets)) throw new Error('同步计划不正确。');
+    requireRepo(plan.repo);
+    const forced = plan.targets.filter((target: SyncPlan['targets'][number]) => target?.force === true).map((target: SyncPlan['targets'][number]) => target.platform);
+    if (forced.length) await confirmForcePush(plan.repo, forced);
+    return withOperation(() => requireSync().run(plan));
+  });
+  handle('gv:sync:retry', async (repo, platform, force) => {
+    requireRepo(repo);
+    if (force === true) await confirmForcePush(repo, [String(platform)]);
+    return withOperation(() => requireSync().retry(repo, platform, force));
+  });
   ipcMain.on('gv:window', (event, action) => {
     trustedSender(event);
     if (action === 'minimize') window?.minimize();
@@ -510,6 +629,13 @@ async function createWindow() {
     showOperationCloseNotice();
   });
   window.on('closed', () => { window = null; });
+  // 窗口重新获得焦点时刷新监控目录；距上次刷新太近则跳过，避免来回切换窗口时反复扫描。
+  window.on('focus', () => {
+    const now = Date.now();
+    if (now - lastFocusRefresh < 3000 || monitor?.snapshot().refreshing) return;
+    lastFocusRefresh = now;
+    void monitor?.refresh('focus').catch(() => undefined);
+  });
   if (devUrl) await window.loadURL(devUrl); else await window.loadFile(rendererFile);
 }
 function createMiniWindow(): BrowserWindow {
@@ -540,7 +666,7 @@ else {
     }
     quitting = true;
   });
-  app.on('will-quit', () => { companion?.dispose(); clearCredentials(); clearInterval(resourceTimer); for (const controller of readRequests.values()) controller.abort(); readRequests.clear(); git.cancelReadQueries(); });
+  app.on('will-quit', () => { monitor?.dispose(); clearInterval(autoRefreshTimer); companion?.dispose(); clearCredentials(); clearInterval(resourceTimer); for (const controller of readRequests.values()) controller.abort(); readRequests.clear(); git.cancelReadQueries(); });
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([
       { role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
@@ -559,6 +685,18 @@ else {
     // 开发态优先使用系统 Git，打包后优先使用内置 Git，避免本机已装的 Git 版本差异影响调试。
     setBundledGitPreferred(app.isPackaged);
     await git.configureGitExecutable(settings.gitPath);
+    syncStore = new SyncConfigStore(path.join(app.getPath('userData'), 'sync-config.json'));
+    await syncStore.load();
+    monitor = new MonitorService(() => syncStore.current);
+    sync = new SyncService(syncStore, app.getPath('userData'));
+    await sync.load();
+    sync.setSnapshotRepos(() => (monitor ? monitor.snapshot().repos.map(repo => repo.path) : []));
+    sync.onProgress((planId, step) => { if (window && !window.isDestroyed()) window.webContents.send('gv:sync:progress', planId, step); });
+    // 配置变化（绑定、推送结果）会反映到仓库列表的标识上，通知界面重新读取。
+    syncStore.on('change', config => { applySyncConfig(config); monitor?.notify(); });
+    applySyncConfig(syncStore.current);
+    monitor.on('change', () => { if (window && !window.isDestroyed()) window.webContents.send('gv:monitor:change'); });
+    onOpLogEvent(event => { if (window && !window.isDestroyed()) window.webContents.send('gv:oplog:event', event); });
     for (const repo of settings.repos) (repo.kind === 'workspace' ? approvedWorkspaces : approvedRepos).add(repoKey(repo.path));
     const repoArgument = process.argv.find(value => value.startsWith('--repo='));
     if (repoArgument) { try { await openLocation(repoArgument.slice(7)); } catch (error) { console.error('打开启动仓库失败：', (error as Error).message); } }

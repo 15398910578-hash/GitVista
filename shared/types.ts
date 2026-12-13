@@ -19,7 +19,7 @@ export type GitActionType = 'stage' | 'unstage' | 'commit' | 'fetch' | 'pull' | 
 export interface CommitFileSelection { path: string; source: 'index' | 'workingTree' }
 export interface GitAction { type: GitActionType; paths?: string[]; commitFiles?: CommitFileSelection[]; path?: string; ref?: string; name?: string; message?: string; remote?: string; url?: string; mode?: string; content?: string; amend?: boolean; signoff?: boolean; force?: boolean; rebase?: boolean; includeUntracked?: boolean; staged?: boolean; expectedHead?: string; expectedIndexTree?: string; commitStaged?: boolean; }
 export interface ActionResult { output: string }
-export interface RepoEntry { path: string; name: string; lastOpened: string; kind?: 'workspace' }
+export interface RepoEntry { path: string; name: string; lastOpened: string; kind?: 'workspace'; /** 子模块仓库：随父仓库管理，不参与一键同步。 */ submodule?: boolean }
 export interface WorkspaceScan { root: string; repositories: RepoEntry[]; warnings: string[]; truncated: boolean }
 export interface WorkspaceRepository { entry: RepoEntry; snapshot?: GitSnapshot; error?: string }
 export interface WorkspaceOverview { scan: WorkspaceScan; repositories: WorkspaceRepository[] }
@@ -94,10 +94,44 @@ export interface GitVistaApi {
   exportPatch(repo: string, ref?: string): Promise<string | null>;
   revealPath(repo: string, relative?: string): Promise<void>;
   windowControl(action: 'minimize' | 'maximize' | 'close'): void;
+  // 多平台同步工具
+  monitorSnapshot(): Promise<MonitorSnapshot>;
+  monitorRefresh(): Promise<MonitorSnapshot>;
+  onMonitorChange(listener: () => void): () => void;
+  syncConfig(): Promise<SyncConfig>;
+  updateSyncConfig(patch: SyncConfigPatch): Promise<SyncConfig>;
+  /** 弹出目录选择框；用户取消时返回 null。 */
+  pickMonitorFolder(): Promise<string | null>;
+  opLogEntries(): Promise<OpLogEntry[]>;
+  clearOpLog(): Promise<void>;
+  onOpLogEntry(listener: (event: OpLogEvent) => void): () => void;
+  ignoreTemplates(): Promise<IgnoreTemplate[]>;
+  previewInit(path: string, templateId: string | null): Promise<InitPreview>;
+  initializeRepo(path: string, request: InitRequest): Promise<RepoEntry>;
+  // 令牌与双平台同步
+  syncTokens(): Promise<SyncTokensStatus>;
+  setSyncToken(platform: Platform, username: string, token: string): Promise<SyncTokensStatus>;
+  clearSyncToken(platform: Platform): Promise<SyncTokensStatus>;
+  /** 用已保存的令牌请求平台 API，验证令牌是否有效；结果里不包含令牌本身。 */
+  testSyncToken(platform: Platform): Promise<{ ok: boolean; login?: string; message?: string }>;
+  /** 测试已保存的代理能否连通 GitHub。 */
+  testSyncProxy(): Promise<ProxyTestResult>;
+  /** 读取 Windows 系统代理与 Git 全局配置里的代理，供表单自动填入。 */
+  detectSyncProxy(): Promise<DetectedProxy>;
+  /** 设置此仓库单独的 GitHub 代理；proxy 为 null 表示恢复跟随全局。 */
+  setSyncRepoProxy(repo: string, proxy: ProxySetting | null): Promise<SyncOverview>;
+  /** 每条路径映射规则命中的仓库列表（设置页展示用）。 */
+  rulesMatches(): Promise<{ rule: string; platforms: Platform[]; repos: string[] }[]>;
+  syncOverview(repo: string): Promise<SyncOverview>;
+  bindSyncRemotes(repo: string, binding: Partial<Record<Platform, RemoteBinding>>): Promise<SyncOverview>;
+  unbindSyncRemote(repo: string, platform: Platform): Promise<SyncOverview>;
+  runSync(plan: SyncPlan): Promise<SyncResult>;
+  retrySyncPush(repo: string, platform: Platform, force: boolean): Promise<PushOutcome>;
+  onSyncProgress(listener: (planId: string, step: SyncStep) => void): () => void;
 }
 declare global { interface Window { gitvista: GitVistaApi; gitvistaMini: MiniBarApi } }
 
-export interface PushPreview { branch: string; remote: string; target: string; head: string; base: string; commits: GitCommit[]; files: { path: string; status: string }[]; total: number; indexTree?: string; stagedFiles?: GitFile[]; }
+export interface PushPreview { branch: string; remote: string; target: string; head: string; base: string; commits: GitCommit[]; files: { path: string; status: string }[]; total: number; indexTree?: string; stagedFiles?: GitFile[]; /** 仓库当前的全部远程，供推送预览里切换目标用。 */ remotes?: GitRemote[] }
 
 export interface ResourceUsage {
   cacheBytes: number;
@@ -110,3 +144,96 @@ export interface ResourceUsage {
   privateBytes: number;
   sampledAt: string;
 }
+
+// ===== 多平台同步工具：监控目录、平台绑定、操作日志、初始化向导 =====
+export type Platform = 'github' | 'gitee';
+export const PLATFORMS: Platform[] = ['github', 'gitee'];
+export interface PushStateEntry { status: 'success' | 'failed'; commit: string; error?: string; updatedAt: string }
+export interface PathRule { pathPattern: string; platforms: Platform[] }
+export interface ProxySetting { type: 'http' | 'socks5'; host: string; port: number; enabled: boolean }
+/** 单个仓库的平台绑定；manual 表示手动指定，优先于路径规则。 */
+export interface RepoBinding { platforms: Platform[]; manual?: boolean; branches?: Partial<Record<Platform, string>>; /** 用户明确解除绑定的平台，即使存在同名远程也不再自动识别。 */ disabled?: Platform[]; /** 此仓库单独的 GitHub 代理；存在即覆盖全局（enabled=false 表示此仓库强制直连）。 */ proxy?: ProxySetting }
+export interface SyncSettings { autoRefresh: boolean; autoRefreshMinutes: number; repoTimeoutSeconds: number; scanUntracked: boolean; watchGitDir: boolean }
+/** 保存在 sync-config.json 中的工具配置；路径统一使用正斜杠。令牌本身不在这里，见凭证存储。 */
+export interface SyncConfig {
+  configVersion: 1;
+  watchFolders: string[];
+  rules: PathRule[];
+  proxy: { github: ProxySetting };
+  /** 键为仓库路径（Windows 下不区分大小写）。 */
+  pushState: Record<string, Partial<Record<Platform, PushStateEntry>>>;
+  repos: Record<string, RepoBinding>;
+  /** 各平台令牌对应的用户名；令牌本身保存在系统钥匙串或加密文件中。 */
+  usernames: Partial<Record<Platform, string>>;
+  settings: SyncSettings;
+}
+
+// ===== 令牌与双平台同步 =====
+export type SecretBackend = 'keychain' | 'file' | 'memory';
+export interface TokenStatus { platform: Platform; username: string; hasToken: boolean }
+export interface SyncTokensStatus { backend: SecretBackend; tokens: Record<Platform, TokenStatus> }
+export type SyncErrorKind = 'auth' | 'network' | 'rejected' | 'large-file' | 'hook' | 'not-found' | 'conflict' | 'identity' | 'unknown';
+export interface SyncFailure { kind: SyncErrorKind; message: string; hint: string; detail: string }
+export interface SyncTargetRequest { platform: Platform; branch?: string }
+/** 某个平台上将要推送的目标：远程名按约定就是平台名。 */
+export interface SyncTarget { platform: Platform; remote: string; bound: boolean; url: string; branch: string; ahead: number | null; behind: number | null; firstPush: boolean; /** 尚未绑定远程，但路径映射规则建议绑定该平台。 */ ruleSuggested?: boolean; rule?: string }
+export interface SyncPreview {
+  repo: string; branch: string; head: string; hasHead: boolean;
+  /** 进行中的 Git 操作；非空时不允许同步。 */
+  operation: string;
+  /** 全部未提交改动，含未跟踪文件。 */
+  files: GitFile[];
+  indexTree: string; fingerprint: string;
+  targets: SyncTarget[]; remotes: GitRemote[];
+}
+export interface SyncOverview { preview: SyncPreview; failures: Partial<Record<Platform, PushStateEntry>>; tokens: SyncTokensStatus; proxyEnabled: boolean; /** 此仓库单独的代理覆盖；null 表示跟随全局。 */ repoProxy: ProxySetting | null }
+export interface SyncPlanTarget { platform: Platform; remote: string; branch: string; force: boolean }
+export interface SyncPlan {
+  id: string; repo: string; expectedHead: string; expectedIndexTree: string; expectedFingerprint: string;
+  /** 推送前先拉取并变基。 */
+  pull: boolean; message: string;
+  targets: SyncPlanTarget[];
+}
+export type SyncStepKind = 'pull' | 'commit' | 'push';
+export interface SyncStep { id: string; kind: SyncStepKind; platform?: Platform; status: 'pending' | 'running' | 'success' | 'failed' | 'skipped'; title: string; output: string; failure?: SyncFailure; commit?: string }
+export interface SyncResult { steps: SyncStep[]; head: string }
+export interface PushOutcome { ok: boolean; head: string; output: string; failure?: SyncFailure }
+export interface RemoteBinding { url: string; branch?: string }
+
+export interface RepoSummary {
+  branch: string; upstream: string; ahead: number; behind: number;
+  /** 尚无任何提交（刚 init 的仓库）。 */
+  unborn: boolean;
+  staged: number; unstaged: number; untracked: number; conflicts: number;
+  /** 进行中的 Git 操作：merge / rebase / cherry-pick / revert / bisect / am。 */
+  operation: string;
+  remotes: GitRemote[]; platforms: Platform[]; gitDir: string;
+  /** 子模块仓库：随父仓库管理，不参与一键同步。 */
+  submodule: boolean;
+}
+export interface MonitoredRepo { path: string; name: string; folder: string; relative: string; summary?: RepoSummary; error?: string; updatedAt: string; pendingPush: Platform[]; /** 命中的路径映射规则（仅未手动绑定的仓库）。 */ ruleSource?: string; submodule?: boolean }
+export interface PlainFolder { path: string; name: string; folder: string }
+export type MonitorRefreshReason = 'manual' | 'focus' | 'auto' | 'watch' | 'config';
+export interface MonitorSnapshot {
+  folders: { path: string; error?: string; truncated?: boolean; warnings?: string[] }[];
+  repos: MonitoredRepo[];
+  /** 监控目录下尚未初始化为仓库、且内部不含任何仓库的一级文件夹。 */
+  plain: PlainFolder[];
+  refreshing: boolean;
+  lastRefreshAt: string;
+}
+export interface OpLogEntry {
+  id: number; time: string; durationMs: number; cwd: string; args: string[];
+  outcome: 'ok' | 'fail' | 'timeout' | 'aborted' | 'spawn-error'; code: number | null;
+  kind: 'read' | 'write' | 'network'; stdout: string; stderr: string;
+}
+export type OpLogEvent = { type: 'entry'; entry: OpLogEntry } | { type: 'cleared' };
+export interface IgnoreTemplate { id: string; name: string; description: string }
+export interface InitPreviewEntry { name: string; files: number; bytes: number; warning?: string; sample: string[] }
+/** 提示以中文句式为键，数字等参数单独给出，界面按当前语言填充。 */
+export interface InitWarning { text: string; values?: number[] }
+export interface InitPreview { entries: InitPreviewEntry[]; totalFiles: number; totalBytes: number; existingIgnore: boolean; truncated: boolean; warnings: InitWarning[] }
+export interface InitRequest { templateId: string | null; include: string[]; message: string; remotes: Partial<Record<Platform, string>> }
+export type SyncConfigPatch = { addFolder?: string; removeFolder?: string; settings?: Partial<SyncSettings>; proxy?: { github: ProxySetting }; rules?: PathRule[]; repoProxy?: { repo: string; proxy: ProxySetting | null } };
+export interface DetectedProxy { found: boolean; source?: 'system' | 'git'; type: 'http' | 'socks5'; host: string; port: number }
+export interface ProxyTestResult { ok: boolean; latencyMs?: number; message: string }

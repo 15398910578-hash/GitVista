@@ -1,5 +1,6 @@
 import { resolveGit, gitEnvironment } from './git-runtime';
-import { credentialUrl, validateCredentials, withCredentials, type ScopedCredential } from './git-credentials';
+import { credentialUrl, rememberCredentials, validateCredentials, withCredentials, type ScopedCredential } from './git-credentials';
+import { classifyGitFailure } from './sync-errors';
 import type { RepositoryCredentials } from '../shared/types';
 import { spawn } from 'node:child_process';
 import { isUtf8 } from 'node:buffer';
@@ -7,9 +8,11 @@ import { promises as fs, createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { msgf } from '../shared/messages';
-import type { AppLanguage, ActionResult, PushPreview, CommitDetail, DiffResult, GitAction, GitCommit, GitIdentity, GitIdentityUpdate, GitLogOptions, GitLogResult, GitQuery, GitRemote, GitSnapshot, GitTreeEntry, GitWorkingState, IdentityFields, RepoEntry } from '../shared/types';
+import { PLATFORMS } from '../shared/types';
+import type { AppLanguage, ActionResult, CommitDetail, DiffResult, GitAction, GitCommit, GitFile, GitIdentity, GitIdentityUpdate, GitLogOptions, GitLogResult, GitQuery, GitRemote, GitSnapshot, GitTreeEntry, GitWorkingState, IdentityFields, Platform, PushOutcome, PushPreview, ProxySetting, RepoEntry, RepoSummary, SyncFailure, SyncPlan, SyncPreview, SyncResult, SyncStep, SyncStepKind, SyncTarget, SyncTargetRequest } from '../shared/types';
 import { COMMIT_FORMAT, parseBranches, parseCommits, parseFileHistory, parseNameChanges, parseNumstat, parseStashes, parseStatus, parseTags, parseWorktrees } from './git-parse';
 import { normalizeGitPath } from './settings-service';
+import { recordGitRun } from './op-log';
 import { abortError, checkReadCancelled, currentReadSignal, releaseGitOutput, reserveGitOutput, scheduleGit, sharedRead, terminateGitTree } from './git-resources';
 import { createGitTransaction, finishGitTransaction, reclaimGitTransactions, type GitTransaction } from './git-transactions';
 export { cancelReadQueries, getGitResourceUsage } from './git-resources';
@@ -34,15 +37,50 @@ function cleanError(value: string): string {
 
 function run(cwd: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
   if (['clone', 'fetch', 'pull', 'push'].includes(args[0])) {
-    return withCredentials(options.credentials, (configArgs, env, redact) => executeRun(cwd, args, { ...options, configArgs, env, redact }));
+    // GitHub 代理只作用于 github.com 的请求（http.<url>.proxy 按 URL 匹配），Gitee 始终直连。
+    const proxy = gitHubProxyProvider?.(cwd);
+    const proxyArgs = proxy?.enabled ? ['-c', `http.https://github.com/.proxy=${proxy.type === 'socks5' ? 'socks5' : 'http'}://${proxy.host}:${proxy.port}`] : [];
+    // 网络命令执行前，先为仓库里对应平台的 HTTPS 远端登记已保存的令牌。
+    // 凭证逻辑给出的环境变量与调用方传入的合并，二者都要生效。
+    return providePlatformCredentials(cwd).then(() => withCredentials(options.credentials, (configArgs, env, redact) => executeRun(cwd, args, { ...options, configArgs: [...proxyArgs, ...configArgs], env: { ...options.env, ...env }, redact })));
   }
   return executeRun(cwd, args, options);
+}
+
+/** GitHub 代理提供者，由同步模块在启动时注册（读取同步配置；参数为命令的工作目录 = 仓库路径）。 */
+let gitHubProxyProvider: ((cwd: string) => ProxySetting | undefined) | undefined;
+export function setGitHubProxyProvider(provider: (cwd: string) => ProxySetting | undefined): void { gitHubProxyProvider = provider; }
+
+/**
+ * 平台令牌提供者，由同步模块在启动时注册。
+ * 无论命令从工具栏、迷你横条、批量操作还是一键同步发起，只要远端是已保存令牌的平台，都自动带上令牌。
+ */
+let platformCredential: ((platform: Platform) => Promise<{ username: string; secret: string } | undefined>) | undefined;
+export function setPlatformCredentialProvider(provider: (platform: Platform) => Promise<{ username: string; secret: string } | undefined>): void { platformCredential = provider; }
+
+export async function providePlatformCredentials(cwd: string): Promise<void> {
+  const provider = platformCredential;
+  if (!provider) return;
+  try {
+    for (const remote of await remoteList(cwd)) {
+      for (const url of new Set([remote.fetch, remote.push])) {
+        const platform = /^https:\/\//i.test(url) ? detectPlatform(url) : undefined;
+        if (!platform) continue;
+        const credential = await provider(platform);
+        if (credential) { try { rememberCredentials(url, credential); } catch { /* 地址里已带凭证或已脱敏时，不覆盖用户自己的配置。 */ } }
+      }
+    }
+  } catch { /* 所在目录不是仓库或远端不可读：交给 Git 自己报错。 */ }
 }
 function executeRun(cwd: string, args: string[], options: RunOptions): Promise<RunResult> {
   const redact = options.redact || ((value: string) => value);
   return scheduleGit(cwd, signal => new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(abortError()); return; }
-    const child = spawn(options.executable || gitExecutable, [...GLOBAL_ARGS, ...(options.configArgs || []), ...args], {
+    const fullArgs = [...GLOBAL_ARGS, ...(options.configArgs || []), ...args];
+    const startedAt = Date.now();
+    // 每条实际执行的 Git 命令都进操作日志；日志自身出错不能影响命令结果。
+    const logRun = (run: Omit<Parameters<typeof recordGitRun>[0], 'cwd' | 'args' | 'commandArgs' | 'durationMs'>) => recordGitRun({ cwd, args: fullArgs, commandArgs: args, durationMs: Date.now() - startedAt, ...run });
+    const child = spawn(options.executable || gitExecutable, fullArgs, {
       cwd, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...gitEnvironment(options.executable || gitExecutable), LC_ALL: 'C', LANG: 'C', GIT_TERMINAL_PROMPT: '0',
@@ -91,6 +129,7 @@ function executeRun(cwd: string, args: string[], options: RunOptions): Promise<R
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
       freeBuffers();
+      logRun({ code: null, outcome: 'spawn-error', stdout: '', stderr: redact(error.message) });
       reject(new Error((error as NodeJS.ErrnoException).code === 'ENOENT'
         ? '未找到 Git，请在设置中选择有效的 git.exe，或将 Git 加入 PATH。'
         : `无法启动 Git：${cleanError(redact(error.message))}`));
@@ -99,15 +138,19 @@ function executeRun(cwd: string, args: string[], options: RunOptions): Promise<R
     child.on('close', code => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
-      if (failure) { reject(failure); return; }
+      if (failure) {
+        logRun({ code: null, outcome: failure.name === 'AbortError' ? 'aborted' : failure.message.startsWith('Git 操作超时') ? 'timeout' : 'fail', stdout: '', stderr: failure.message });
+        reject(failure); return;
+      }
       const rawOutput = Buffer.concat(stdout);
       const rawError = Buffer.concat(stderr);
       freeBuffers();
       if (options.requireUtf8 && !isUtf8(rawOutput)) {
-        reject(new Error('此文件不是有效的 UTF-8 文本，请使用支持原始编码的外部编辑器，避免保存时破坏内容。'));
+        reject(new Error('此文件不是有效的 UTF-8 文本，请使用支持原始编码的外部编辑器打开，避免保存时破坏内容。'));
         return;
       }
       const result = { stdout: redact(rawOutput.toString('utf8')), stderr: redact(rawError.toString('utf8')), code: code ?? -1, truncated };
+      logRun({ code: result.code, outcome: result.code === 0 ? 'ok' : 'fail', stdout: result.stdout, stderr: result.stderr });
       if (!truncated && result.code !== 0 && !(options.allowCodes || []).includes(result.code)) {
         const detail = cleanError(result.stderr || result.stdout);
         if (/(?:unable to read tree|bad tree object|missing (?:tree|blob) object)/i.test(detail)) {
@@ -1170,7 +1213,17 @@ export async function openRepository(directory: string): Promise<RepoEntry> {
   const repo = await rootOf(directory);
   const index = (await output(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).trim();
   await reclaimGitTransactions(path.dirname(path.resolve(index)));
-  return { path: repo, name: path.basename(repo), lastOpened: new Date().toISOString() };
+  return { path: repo, name: path.basename(repo), lastOpened: new Date().toISOString(), submodule: await isSubmoduleRepository(repo) };
+}
+
+/** 子模块仓库的 .git 是一个文件，gitdir 指向父仓库的 .git/modules/…。 */
+export async function isSubmoduleRepository(repo: string): Promise<boolean> {
+  const dotGit = path.join(repo, '.git');
+  try {
+    const stat = await fs.lstat(dotGit);
+    if (!stat.isFile()) return false;
+    return /(^|[/\\])\.git[/\\]modules[/\\]/.test(await fs.readFile(dotGit, 'utf8'));
+  } catch { return false; }
 }
 
 export async function credentialRemoteUrls(directory: string, remote: string): Promise<string[]> {
@@ -1210,6 +1263,76 @@ export async function initRepository(directory: string): Promise<RepoEntry> {
   });
 }
 
+/** 从远端地址识别托管平台（github.com / gitee.com），兼容 HTTPS、SSH 与 scp 写法。 */
+export function detectPlatform(url: string): Platform | undefined {
+  const match = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]+@)?([^/:?#]+)/i.exec(url.trim());
+  const host = (match?.[1] || '').toLowerCase();
+  return host === 'github.com' ? 'github' : host === 'gitee.com' ? 'gitee' : undefined;
+}
+
+/**
+ * 仓库列表用的轻量状态：分支、领先 / 落后、各类变更数量、进行中的操作与远端。
+ * 只读几条命令、不带提交历史；超时按「单仓库扫描超时」指定，超时的仓库由调用方标为异常。
+ */
+export async function repositorySummary(directory: string, options: { timeout?: number; untracked?: boolean } = {}): Promise<RepoSummary> {
+  const limit = { timeout: options.timeout ?? 10_000, maxOutput: 8 * 1024 * 1024 };
+  const [roots, statusText, remoteText, gitDirText, currentOperation] = await Promise.all([
+    output(directory, ['rev-parse', '--show-toplevel', '--is-bare-repository'], limit),
+    output(directory, ['status', '--porcelain=v1', '-z', '--branch', `--untracked-files=${options.untracked === false ? 'no' : 'normal'}`], limit),
+    output(directory, ['remote', '-v'], limit),
+    output(directory, ['rev-parse', '--absolute-git-dir'], limit),
+    operation(directory),
+  ]);
+  const [toplevel, bare] = roots.trimEnd().split(/\r?\n/);
+  if (bare !== 'false' || !toplevel) throw new Error('无法确认 Git 仓库的工作区目录。');
+  const status = parseStatus(statusText);
+  const remotes: GitRemote[] = [];
+  for (const line of remoteText.split(/\r?\n/)) {
+    const match = /^(\S+)\t(.*) \((fetch|push)\)$/.exec(line);
+    if (!match) continue;
+    const remote = remotes.find(item => item.name === match[1]);
+    if (remote) { if (!remote[match[3] as 'fetch' | 'push']) remote[match[3] as 'fetch' | 'push'] = cleanError(match[2]); }
+    else remotes.push({ name: match[1], fetch: match[3] === 'fetch' ? cleanError(match[2]) : '', push: match[3] === 'push' ? cleanError(match[2]) : '' });
+  }
+  // 平台顺序固定为 GitHub、Gitee，与远端的字母序无关。
+  const detected = new Set(remotes.flatMap(remote => [detectPlatform(remote.fetch), detectPlatform(remote.push)]));
+  const platforms = PLATFORMS.filter(platform => detected.has(platform));
+  return {
+    branch: status.branch, upstream: status.upstream, ahead: status.ahead, behind: status.behind,
+    unborn: /^## (?:No commits yet|Initial commit) on /m.test(statusText),
+    staged: status.files.filter(file => file.staged).length,
+    unstaged: status.files.filter(file => file.unstaged && !file.conflict).length,
+    untracked: status.files.filter(file => file.index === '?').length,
+    conflicts: status.files.filter(file => file.conflict).length,
+    operation: currentOperation, remotes, platforms, gitDir: gitDirText.trim(),
+    submodule: await isSubmoduleRepository(toplevel),
+  };
+}
+
+export interface InitializeRequest { ignoreContent: string | null; include: string[]; message: string; remotes: { name: string; url: string }[] }
+/** 初始化向导的落地步骤：init → 写入 .gitignore → 首次提交 → 绑定远端，在同一条写入队列中完成。 */
+export async function initializeRepository(directory: string, request: InitializeRequest): Promise<RepoEntry> {
+  const target = await externalDirectory(directory);
+  if (await exists(path.join(target, '.git'))) throw new Error('该目录已经是 Git 仓库，请直接打开。');
+  const message = required(request.message, '提交说明', 50_000);
+  const remotes = request.remotes.map(remote => ({ name: remoteName(remote.name), url: remoteUrl(remote.url) }));
+  return serialized(target, async () => {
+    if (await exists(path.join(target, '.git'))) throw new Error('该目录已经是 Git 仓库，请直接打开。');
+    await fs.mkdir(target, { recursive: true });
+    await run(target, ['init']);
+    const include = [...new Set(request.include)];
+    if (request.ignoreContent !== null) {
+      try { await fs.writeFile(path.join(target, '.gitignore'), request.ignoreContent, { encoding: 'utf8', flag: 'wx' }); }
+      catch { throw new Error('目录中已存在 .gitignore，未覆盖原有内容。'); }
+      include.unshift('.gitignore');
+    }
+    // 复用单仓库的提交动作：只提交勾选的顶层条目，沿用它的身份、钩子与索引保护逻辑。
+    if (include.length) await performAction(target, { type: 'commit', paths: include, message });
+    for (const remote of remotes) await performAction(target, { type: 'remoteAdd', name: remote.name, url: remote.url });
+    return { path: target, name: path.basename(target), lastOpened: new Date().toISOString() };
+  });
+}
+
 export async function exportPatch(directory: string, requested?: string): Promise<string> {
   const repo = await rootOf(directory);
   await waitForMutation(repo);
@@ -1233,14 +1356,15 @@ async function pushPreview(repo: string, requestedRemote?: string): Promise<Push
   const remoteRef = await run(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', 'refs/remotes/' + remote + '/' + target], { allowCodes: [1,128] });
   const base = remoteRef.code === 0 ? remoteRef.stdout.trim() : (await output(repo, ['hash-object', '-t', 'tree', '--stdin'], { input: '' })).trim();
   const revisions = remoteRef.code === 0 ? [base + '..' + head] : [head];
-  const [log, names, count, staged] = await Promise.all([
+  const [log, names, count, staged, allRemotes] = await Promise.all([
     output(repo, ['log', '--max-count=500', '--topo-order', '--format=' + COMMIT_FORMAT, ...revisions, '--']),
     output(repo, ['diff', '--name-status', '-z', '--find-renames', '--no-ext-diff', '--no-textconv', base, head, '--']),
     output(repo, ['rev-list', '--count', ...revisions, '--']),
     withIndexSnapshot(repo, async (indexTree, env) => ({ indexTree, changes: parseNameChanges(await output(repo, ['diff', '--name-status', '-z', '--find-renames', '--no-ext-diff', '--no-textconv', head, indexTree, '--'], { env })) })),
+    remoteList(repo),
   ]);
   const stagedFiles = staged.changes.map(file => ({ path: file.path, oldPath: file.oldPath, index: file.status[0], worktree: ' ', staged: true, unstaged: false, conflict: false }));
-  return { branch, remote, target, head, base, commits: parseCommits(log), files: parseNameChanges(names), total: Number(count.trim()), indexTree: staged.indexTree, stagedFiles };
+  return { branch, remote, target, head, base, commits: parseCommits(log), files: parseNameChanges(names), total: Number(count.trim()), indexTree: staged.indexTree, stagedFiles, remotes: allRemotes };
 }
 
 export async function repositoryHasCommits(directory: string): Promise<boolean> { return hasHead(await rootOf(directory)); }
@@ -1303,4 +1427,173 @@ export async function applyWorkspacePush(plan: PreparedWorkspacePush, message?: 
       throw failure;
     }
   });
+}
+
+/** 供同目录的初始化向导等服务复用：同一套调度、超时、脱敏与操作日志；仅限主进程内部使用。 */
+export { run as runGit, externalDirectory as plainDirectory };
+
+// ===== 双平台同步：只读预览、一键执行、单平台重推 =====
+const PLATFORM_LABEL: Record<Platform, string> = { github: 'GitHub', gitee: 'Gitee' };
+
+function syncStep(id: string, kind: SyncStepKind, platform: Platform | undefined, title: string): SyncStep {
+  return { id: `${id}:${kind}${platform ? ':' + platform : ''}`, kind, ...(platform ? { platform } : {}), status: 'pending', title, output: '' };
+}
+
+async function changedFiles(repo: string): Promise<GitFile[]> {
+  return parseStatus(await output(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])).files;
+}
+
+async function syncPreviewUnlocked(repo: string, requested: SyncTargetRequest[]): Promise<SyncPreview> {
+  if (!Array.isArray(requested) || !requested.length || requested.length > PLATFORMS.length) throw new Error('请选择至少一个要同步的平台。');
+  const [branchText, statusText, remotes, currentOperation, hasCommits] = await Promise.all([
+    output(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowCodes: [1] }),
+    output(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+    remoteList(repo), operation(repo), hasHead(repo),
+  ]);
+  const branch = branchText.trim();
+  const files = parseStatus(statusText).files;
+  const targets: SyncTarget[] = [];
+  for (const request of requested) {
+    const platform = PLATFORMS.find(item => item === request?.platform);
+    if (!platform) throw new Error('不支持的平台。');
+    // 未指定目标分支时沿用本地当前分支；两个平台默认分支不同时可以分别指定。
+    const targetBranch = typeof request.branch === 'string' && request.branch.trim() ? request.branch.trim() : branch || 'main';
+    const remote = remotes.find(item => item.name === platform);
+    if (!remote) { targets.push({ platform, remote: platform, bound: false, url: '', branch: targetBranch, ahead: null, behind: null, firstPush: true }); continue; }
+    await branchName(repo, targetBranch);
+    const ref = `refs/remotes/${remote.name}/${targetBranch}`;
+    let ahead: number | null = null, behind: number | null = null, firstPush = true;
+    if ((await run(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', ref], { allowCodes: [1, 128] })).code === 0) {
+      firstPush = false;
+      if (hasCommits) [behind, ahead] = (await output(repo, ['rev-list', '--left-right', '--count', `${ref}...HEAD`])).trim().split(/\s+/).map(Number);
+    }
+    targets.push({ platform, remote: remote.name, bound: true, url: remote.push || remote.fetch, branch: targetBranch, ahead, behind, firstPush });
+  }
+  // 暂存区快照与文件指纹只在「有改动且可以提交」时计算，用于执行前确认「看到的就是要提交的」；
+  // 合并、变基等操作进行中时暂存区无法生成快照，直接留空，由调用方根据 operation 拒绝同步。
+  const committable = files.length > 0 && !currentOperation && !files.some(file => file.conflict);
+  const [indexTree, fingerprint] = committable ? [await withIndexSnapshot(repo, async tree => tree), await workingFingerprint(repo, files)] : ['', ''];
+  return { repo, branch, head: hasCommits ? await commitRef(repo, 'HEAD') : '', hasHead: hasCommits, operation: currentOperation, files, indexTree, fingerprint, targets, remotes };
+}
+
+/**
+ * 一键同步前的只读预览：当前分支、未提交改动，以及每个平台的目标分支与领先 / 落后情况。
+ * 不改动仓库，也不联网；远端情况取自本地已有的远端跟踪引用。
+ */
+export async function syncPreview(directory: string, requested: SyncTargetRequest[]): Promise<SyncPreview> {
+  const repo = await rootOf(directory);
+  await waitForMutation(repo);
+  return syncPreviewUnlocked(repo, requested);
+}
+
+/** 推送成功后，如果当前分支还没有上游，把它指向这个平台，状态栏才能显示领先 / 落后。 */
+async function ensureUpstream(repo: string, branch: string, remote: string, targetBranch: string): Promise<void> {
+  try {
+    // 没有上游时 git 仍会输出一个只含分隔符的行，所以要把分隔符一并去掉再判断。
+    if ((await output(repo, ['for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', 'refs/heads/' + branch])).replace(/\0/g, '').trim()) return;
+    await run(repo, ['config', '--local', `branch.${branch}.remote`, remote]);
+    await run(repo, ['config', '--local', `branch.${branch}.merge`, `refs/heads/${targetBranch}`]);
+  } catch { /* 设置跟踪关系失败不影响已经成功的推送。 */ }
+}
+
+/** 固定来源提交再推送：即使校验之后有别的客户端推进了分支，也只推送确认过的那一个。 */
+async function pushTargetUnlocked(repo: string, platform: Platform, branch: string, force: boolean, pinned = ''): Promise<{ output: string; head: string }> {
+  await knownRemote(repo, platform);
+  await branchName(repo, branch);
+  const current = await commitRef(repo, 'HEAD');
+  const head = pinned || current;
+  const result = await run(repo, ['push', ...(force ? ['--force-with-lease'] : []), platform, `${head}:refs/heads/${branch}`], { timeout: NETWORK_TIMEOUT });
+  await ensureUpstream(repo, (await output(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowCodes: [1] })).trim(), platform, branch);
+  return { output: cleanError([result.stdout, result.stderr].filter(Boolean).join('\n')) || '操作完成。', head };
+}
+
+/**
+ * 一键同步：（可选）拉取并变基 → 提交全部改动 → 依次推送到每个绑定平台。
+ * 拉取或提交失败即停止；各平台的推送互不影响，一个失败不影响其余平台。
+ * 每一步的状态变化都通过 report 回调即时上报，调用方据此在推送结束的那一刻持久化结果。
+ */
+export async function executeSync(directory: string, plan: SyncPlan, report: (step: SyncStep, pushedHead: string) => void): Promise<SyncResult> {
+  if (!plan || typeof plan !== 'object' || !Array.isArray(plan.targets) || !plan.targets.length || plan.targets.length > PLATFORMS.length) throw new Error('同步计划不正确。');
+  const repo = await rootOf(directory);
+  return serialized(repo, async () => {
+    const current = await syncPreviewUnlocked(repo, plan.targets.map(target => ({ platform: target.platform, branch: target.branch })));
+    if (current.operation) throw new Error('请先完成当前仓库中的 Git 操作，再同步。');
+    if (!current.branch) throw new Error('当前处于分离 HEAD 状态，请先切换到本地分支。');
+    if (current.files.some(file => file.conflict)) throw new Error('仓库中仍有冲突，请先解决冲突。');
+    if (current.files.length > 10_000) throw new Error('改动文件过多，请先在工作台分批提交。');
+    // 与预览时逐项核对：HEAD、暂存区、改动文件的内容都不能变，避免「看的是 A、推的是 B」。
+    if (current.head !== plan.expectedHead || current.indexTree !== plan.expectedIndexTree || current.fingerprint !== plan.expectedFingerprint) throw new Error('仓库或文件已变化，请重新打开同步窗口。');
+    if (current.files.length && !(typeof plan.message === 'string' && plan.message.trim())) throw new Error('请填写本次提交的说明。');
+    if (await isSubmoduleRepository(repo)) throw new Error('子模块仓库随父仓库管理，不参与一键同步；请在父仓库中处理它。');
+    for (const target of plan.targets) {
+      if (!PLATFORMS.includes(target.platform) || target.remote !== target.platform) throw new Error('同步目标不正确。');
+      if (!current.targets.find(item => item.platform === target.platform && item.bound)) throw new Error(`尚未绑定 ${PLATFORM_LABEL[target.platform]} 远程。`);
+    }
+    const steps: SyncStep[] = [];
+    const update = (step: SyncStep, patch: Partial<SyncStep>, head = plan.expectedHead) => { Object.assign(step, patch); report({ ...step }, head); };
+
+    if (plan.pull) {
+      // 优先从「远端有本地没有的提交」的平台拉取，否则取第一个已建立远程分支的平台。
+      const source = current.targets.find(item => item.bound && (item.behind || 0) > 0) || current.targets.find(item => item.bound && !item.firstPush);
+      // 本地提交如果已经推送到另一个平台，就不能变基：变基会改写已发布的历史，
+      // 那个平台会反过来拒绝推送。这种情况下改用合并，保持已发布的提交原样不动。
+      // 只有确实存在会被改写的本地提交（相对拉取来源领先）时才需要这样处理。
+      const published = (source?.ahead || 0) > 0 && current.targets.some(item => item !== source && item.bound && item.ahead === 0);
+      const step = syncStep(plan.id, 'pull', undefined, published ? '拉取并合并' : '拉取并变基');
+      steps.push(step); update(step, { status: 'running' });
+      try {
+        if (!current.hasHead) update(step, { status: 'skipped', output: '本地还没有提交，无需拉取。' });
+        else if (!source) update(step, { status: 'skipped', output: '远端还没有对应分支，无需拉取。' });
+        else {
+          const result = await run(repo, ['pull', '--autostash', ...(published ? ['--no-rebase', '--no-edit'] : ['--rebase']), source.remote, source.branch], { timeout: NETWORK_TIMEOUT });
+          update(step, { status: 'success', output: cleanError([result.stdout, result.stderr].filter(Boolean).join('\n')) || '已是最新。' });
+        }
+      } catch (error) { update(step, { status: 'failed', failure: classifyGitFailure(error) }); return { steps, head: plan.expectedHead }; }
+    }
+
+    const commitStep = syncStep(plan.id, 'commit', undefined, '提交本地改动'); steps.push(commitStep);
+    const pending = await changedFiles(repo);
+    if (!pending.length) update(commitStep, { status: 'skipped', output: '没有需要提交的改动。' });
+    else {
+      update(commitStep, { status: 'running' });
+      try {
+        const message = required(plan.message, '提交说明', 50_000);
+        const response = await performAction(repo, { type: 'commit', paths: pending.map(file => file.path), message });
+        update(commitStep, { status: 'success', commit: await commitRef(repo, 'HEAD'), output: response.output || '提交完成。' });
+      } catch (error) { update(commitStep, { status: 'failed', failure: classifyGitFailure(error) }); return { steps, head: (error as Error & { commitHash?: string }).commitHash || plan.expectedHead }; }
+    }
+
+    const head = await hasHead(repo) ? await commitRef(repo, 'HEAD') : '';
+    for (const target of plan.targets) {
+      const step = syncStep(plan.id, 'push', target.platform, `推送到 ${PLATFORM_LABEL[target.platform]}`); steps.push(step);
+      if (!head) { update(step, { status: 'skipped', output: '没有可推送的提交。' }); continue; }
+      update(step, { status: 'running' });
+      try { update(step, { status: 'success', output: (await pushTargetUnlocked(repo, target.platform, target.branch, target.force === true, head)).output }, head); }
+      catch (error) { update(step, { status: 'failed', failure: classifyGitFailure(error) }, head); }
+    }
+    return { steps, head };
+  });
+}
+
+/** 只把当前提交推送到一个平台，用于某个平台失败后的单独重试；未指定目标分支时使用当前分支。 */
+export async function pushPlatform(directory: string, platform: Platform, requestedBranch: string, force: boolean): Promise<PushOutcome> {
+  if (!PLATFORMS.includes(platform)) throw new Error('不支持的平台。');
+  const repo = await rootOf(directory);
+  return serialized(repo, async () => {
+    if (await operation(repo)) throw new Error('请先完成当前仓库中的 Git 操作，再推送。');
+    if (!(await hasHead(repo))) throw new Error('仓库还没有提交，没有可推送的内容。');
+    if (await isSubmoduleRepository(repo)) throw new Error('子模块仓库随父仓库管理，不参与一键同步；请在父仓库中处理它。');
+    const branch = typeof requestedBranch === 'string' && requestedBranch.trim() ? requestedBranch.trim() : (await output(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowCodes: [1] })).trim();
+    if (!branch) throw new Error('当前处于分离 HEAD 状态，请先切换到本地分支。');
+    const head = await commitRef(repo, 'HEAD');
+    try { return { ok: true, ...(await pushTargetUnlocked(repo, platform, branch, force, head)) }; }
+    catch (error) { return { ok: false, head, output: '', failure: classifyGitFailure(error) }; }
+  });
+}
+
+/** 仓库的远程列表（fetch / push 两个方向的地址），供平台绑定等只读场景使用。 */
+export async function repositoryRemotes(directory: string): Promise<GitRemote[]> {
+  const repo = await rootOf(directory);
+  await waitForMutation(repo);
+  return remoteList(repo);
 }

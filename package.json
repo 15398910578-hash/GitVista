@@ -5,9 +5,15 @@
   "description": "GitVista — 看清每一次变更",
   "author": "ChenKeXin",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/15398910578-hash/GitVista.git"
+  },
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
+    "postinstall": "node scripts/install-electron.mjs",
+    "install:electron": "node scripts/install-electron.mjs",
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build && node scripts/build-electron.mjs",
@@ -32,12 +38,12 @@
     "electron": "44.4.5",
     "electron-builder": "26.15.3",
     "esbuild": "^0.27.0",
-    "playwright": "^1.58.0",
-    "typescript": "7.0.2",
-    "vite": "8.3.0",
     "lucide-react": "1.48.0",
+    "playwright": "^1.58.0",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.0"
   },
   "build": {
     "appId": "cn.gitvista.desktop",
@@ -61,13 +67,21 @@
       ],
       "icon": "assets/icon.ico",
       "signExecutable": false,
-      "extraResources": [{ "from": "vendor/mingit", "to": "git" }]
+      "extraResources": [
+        {
+          "from": "vendor/mingit",
+          "to": "git"
+        }
+      ]
     },
     "portable": {
       "artifactName": "GitVista-${version}-Windows-x64.exe"
     },
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "category": "public.app-category.developer-tools",
       "icon": "assets/icon.png",
       "artifactName": "GitVista-${version}-macOS-${arch}.${ext}",
@@ -88,5 +102,8 @@
       "shortcutName": "GitVista",
       "include": "scripts/installer.nsh"
     }
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "2.1.2"
   }
 }

@@ -1,0 +1,7 @@
+/* 本地变更的文件夹视图。 */
+.changes-tree { display: flex; flex-direction: column; min-width: 0; }
+.change-folder { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 8px; border-radius: var(--radius); color: var(--text-muted); text-align: left; }
+.change-folder:hover { background: var(--hover); color: var(--text); }
+.change-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+.change-folder-count { flex-shrink: 0; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-dim); font-style: normal; font-family: var(--mono); font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 14px; }
+.changes-tree-file { min-width: 0; }

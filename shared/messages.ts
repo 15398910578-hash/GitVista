@@ -6,8 +6,10 @@
  */
 import type { AppLanguage } from './types';
 import { ADDITIONAL_EN } from './additional-messages';
+import { SYNC_EN } from './sync-messages';
 
 const EN: Record<string, string> = {
+  ...SYNC_EN,
   ...ADDITIONAL_EN,
   // ===== 通用 =====
   '关闭': 'Close', '取消': 'Cancel', '保存': 'Save', '刷新': 'Refresh', '搜索': 'Search', '删除': 'Delete',

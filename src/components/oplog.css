@@ -1,0 +1,28 @@
+/* 操作日志：贴在工具栏与状态栏之间的右侧面板。 */
+.oplog-toggle.open { color: var(--accent); background: var(--accent-bg); }
+.oplog { position: fixed; top: 86px; right: 0; bottom: 28px; z-index: 40; width: min(720px, 62vw); display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); }
+.oplog button { font-size: inherit; }
+.oplog-head { display: flex; align-items: center; gap: 8px; height: 40px; min-height: 40px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--border); }
+.oplog-head strong { white-space: nowrap; }
+.oplog-filters { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.oplog-filters button { padding: 3px 9px; color: var(--text-muted); white-space: nowrap; }
+.oplog-filters button + button { border-left: 1px solid var(--border); }
+.oplog-filters button[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
+.oplog-aborted { display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); white-space: nowrap; }
+.oplog-spacer { flex: 1; }
+.oplog-tip { margin: 0; padding: 6px 14px; border-bottom: 1px solid var(--border-soft); color: var(--text-dim); }
+.oplog-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 8px; }
+.oplog-empty { margin: 0; padding: 24px 16px; color: var(--text-dim); text-align: center; }
+.oplog-entry { border-bottom: 1px solid var(--border-soft); }
+.oplog-row { display: grid; grid-template-columns: 62px 76px 34px 68px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border-radius: var(--radius); text-align: left; color: var(--text-muted); }
+.oplog-row:hover { background: var(--hover); }
+.oplog-time, .oplog-duration { color: var(--text-dim); font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1)); white-space: nowrap; }
+.oplog-outcome { padding: 0 5px; border-radius: 3px; background: var(--green-bg); color: var(--green); font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1)); text-align: center; white-space: nowrap; }
+.oplog-entry.fail .oplog-outcome, .oplog-entry.spawn-error .oplog-outcome { background: var(--red-bg); color: var(--red); }
+.oplog-entry.timeout .oplog-outcome, .oplog-entry.aborted .oplog-outcome { background: var(--yellow-bg); color: var(--yellow); }
+.oplog-kind { color: var(--text-dim); white-space: nowrap; }
+.oplog-command { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1)); }
+.oplog-output { padding: 0 8px 8px 20px; }
+.oplog-cwd, .oplog-none { margin: 0 0 4px; color: var(--text-dim); word-break: break-all; }
+.oplog-output pre { margin: 0 0 4px; padding: 6px 8px; max-height: 220px; overflow: auto; border-radius: var(--radius); background: var(--input); color: var(--text-muted); font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1)); white-space: pre-wrap; word-break: break-all; }
+.oplog-output pre.oplog-stderr { color: var(--red); }

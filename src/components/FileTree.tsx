@@ -5,7 +5,7 @@ import { fileStatusClass } from '../lib/file-presentation';
 import { useI18n } from '../lib/i18n';
 
 type TreeFile = { path: string; status?: string; submodule?: boolean };
-type TreeNode = { name: string; path: string; children: TreeNode[]; status?: string; submodule?: boolean };
+type TreeNode = { name: string; path: string; children: TreeNode[]; status?: string; submodule?: boolean; changed?: boolean };
 type TreeControl = { collapsed: boolean; id: number };
 type FolderState = { controlId?: number; collapsed?: boolean; overrides: Map<string, boolean> };
 
@@ -29,6 +29,17 @@ function buildFileTree(files: TreeFile[]): { roots: TreeNode[]; folders: Set<str
       nodes = node.children;
     }
   }
+  // 有改动的文件所在的各级文件夹都标记出来（对应 VSCode 资源管理器里文件夹的着色）。
+  const markChanged = (nodes: TreeNode[]): boolean => {
+    let changed = false;
+    for (const node of nodes) {
+      if (node.children.length) { node.changed = markChanged(node.children); }
+      else { node.changed = !!node.status && node.status !== ' '; }
+      changed = changed || !!node.changed;
+    }
+    return changed;
+  };
+  markChanged(roots);
   const folders = new Set<string>();
   const levels = [roots];
   while (levels.length) {
@@ -55,8 +66,8 @@ function reconcileFolders(state: FolderState, control: TreeControl | undefined, 
   return { ...state, overrides: new Map([...state.overrides].filter(([path]) => folders.has(path))) };
 }
 
-function FileTree({ files, selected, onSelect, onContextMenu, control }: {
-  files: TreeFile[]; selected?: string; onSelect: (path: string) => void; onContextMenu?: (event: React.MouseEvent<HTMLButtonElement>, path: string) => void; control?: TreeControl;
+function FileTree({ files, selected, onSelect, onContextMenu, control, decorateFolders }: {
+  files: TreeFile[]; selected?: string; onSelect: (path: string) => void; onContextMenu?: (event: React.MouseEvent<HTMLButtonElement>, path: string) => void; control?: TreeControl; decorateFolders?: boolean;
 }) {
   const { t } = useI18n();
   const [closed, setClosed] = useState<FolderState>(() => ({ controlId: control?.id, collapsed: control?.collapsed, overrides: new Map() }));
@@ -73,7 +84,7 @@ function FileTree({ files, selected, onSelect, onContextMenu, control }: {
     if (node.children.length) {
       const isClosed = folderClosed(closed, control, node.path);
       const FolderIcon = isClosed ? Folder : FolderOpen;
-      return <div key={node.path}><button className="tree-folder" title={node.path} aria-expanded={!isClosed} style={{ paddingLeft: 8 + depth * 13 }} onClick={() => toggleFolder(node.path)}>{isClosed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}<FolderIcon className="tree-folder-icon" size={14} /><span>{node.name}</span></button>{!isClosed && render(node.children, depth + 1)}</div>;
+      return <div key={node.path}><button className={`tree-folder ${decorateFolders && node.changed ? 'changed' : ''}`} title={node.path} aria-expanded={!isClosed} style={{ paddingLeft: 8 + depth * 13 }} onClick={() => toggleFolder(node.path)}>{isClosed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}<FolderIcon className="tree-folder-icon" size={14} /><span>{node.name}</span></button>{!isClosed && render(node.children, depth + 1)}</div>;
     }
     return <button className={`tree-file ${node.path === selected ? 'active' : ''} ${fileStatusClass(node.status)}`} title={node.submodule ? `${node.path}${t('（子模块）')}` : node.path} key={node.path} style={{ paddingLeft: 22 + depth * 13, paddingRight: 9 }} disabled={node.submodule} onClick={() => onSelect(node.path)} onContextMenu={onContextMenu && !node.submodule ? event => onContextMenu(event, node.path) : undefined}><FileIcon path={node.path} submodule={node.submodule} /><span className="tree-file-name">{node.name}</span><i>{node.submodule ? '↗' : node.status?.trim().slice(0, 1)}</i></button>;
   });

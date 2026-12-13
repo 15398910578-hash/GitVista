@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { GitVistaApi } from '../shared/types';
+import type { GitVistaApi, OpLogEvent, SyncStep } from '../shared/types';
 const api: GitVistaApi = {
   resourceUsage: () => ipcRenderer.invoke('gv:resources'),
   clearRuntimeCache: () => ipcRenderer.invoke('gv:resources:clear'),
@@ -45,5 +45,33 @@ const api: GitVistaApi = {
   exportPatch: (repo, ref) => ipcRenderer.invoke('gv:export', repo, ref),
   revealPath: (repo, relative) => ipcRenderer.invoke('gv:reveal', repo, relative),
   windowControl: action => ipcRenderer.send('gv:window', action),
+  // 多平台同步工具
+  monitorSnapshot: () => ipcRenderer.invoke('gv:monitor:snapshot'),
+  monitorRefresh: () => ipcRenderer.invoke('gv:monitor:refresh'),
+  onMonitorChange: listener => { const handler = () => listener(); ipcRenderer.on('gv:monitor:change', handler); return () => ipcRenderer.removeListener('gv:monitor:change', handler); },
+  syncConfig: () => ipcRenderer.invoke('gv:sync:config'),
+  updateSyncConfig: patch => ipcRenderer.invoke('gv:sync:config:update', patch),
+  pickMonitorFolder: () => ipcRenderer.invoke('gv:sync:pick-folder'),
+  opLogEntries: () => ipcRenderer.invoke('gv:oplog:list'),
+  clearOpLog: () => ipcRenderer.invoke('gv:oplog:clear'),
+  onOpLogEntry: listener => { const handler = (_event: Electron.IpcRendererEvent, event: OpLogEvent) => listener(event); ipcRenderer.on('gv:oplog:event', handler); return () => ipcRenderer.removeListener('gv:oplog:event', handler); },
+  ignoreTemplates: () => ipcRenderer.invoke('gv:init:templates'),
+  previewInit: (path, templateId) => ipcRenderer.invoke('gv:init:preview', path, templateId),
+  initializeRepo: (path, request) => ipcRenderer.invoke('gv:init:run', path, request),
+  // 令牌与双平台同步
+  syncTokens: () => ipcRenderer.invoke('gv:sync:tokens'),
+  setSyncToken: (platform, username, token) => ipcRenderer.invoke('gv:sync:token:set', platform, username, token),
+  clearSyncToken: platform => ipcRenderer.invoke('gv:sync:token:clear', platform),
+  testSyncToken: platform => ipcRenderer.invoke('gv:sync:token:test', platform),
+  testSyncProxy: () => ipcRenderer.invoke('gv:sync:proxy:test'),
+  detectSyncProxy: () => ipcRenderer.invoke('gv:sync:proxy:detect'),
+  setSyncRepoProxy: (repo, proxy) => ipcRenderer.invoke('gv:sync:repo:proxy', repo, proxy),
+  rulesMatches: () => ipcRenderer.invoke('gv:sync:rules:matches'),
+  syncOverview: repo => ipcRenderer.invoke('gv:sync:overview', repo),
+  bindSyncRemotes: (repo, binding) => ipcRenderer.invoke('gv:sync:bind', repo, binding),
+  unbindSyncRemote: (repo, platform) => ipcRenderer.invoke('gv:sync:unbind', repo, platform),
+  runSync: plan => ipcRenderer.invoke('gv:sync:run', plan),
+  retrySyncPush: (repo, platform, force) => ipcRenderer.invoke('gv:sync:retry', repo, platform, force),
+  onSyncProgress: listener => { const handler = (_event: Electron.IpcRendererEvent, planId: string, step: SyncStep) => listener(planId, step); ipcRenderer.on('gv:sync:progress', handler); return () => ipcRenderer.removeListener('gv:sync:progress', handler); },
 };
 contextBridge.exposeInMainWorld('gitvista', api);

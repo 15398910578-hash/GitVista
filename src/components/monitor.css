@@ -1,0 +1,106 @@
+/* 监控目录：仓库列表、未初始化文件夹、图例与监控设置。全部使用主题变量，随 12 套主题变化。 */
+.monitor { display: flex; flex-direction: column; min-height: 0; color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); }
+.monitor button { font-size: inherit; }
+
+.monitor-head { display: flex; align-items: center; gap: 6px; height: 32px; min-height: 32px; padding: 0 6px 0 12px; color: var(--text-muted); }
+.monitor-head strong { color: var(--text); font-weight: 600; white-space: nowrap; }
+.monitor-head-spacer { flex: 1; }
+.monitor-head .icon-button[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); }
+.monitor-issues { padding: 0 6px; border-radius: 9px; background: var(--yellow-bg); color: var(--yellow); white-space: nowrap; }
+
+.monitor-error { display: flex; align-items: flex-start; gap: 4px; margin: 4px 8px; padding: 6px 4px 6px 9px; border-radius: var(--radius); background: var(--red-bg); color: var(--red); white-space: pre-wrap; word-break: break-word; }
+.monitor-error .icon-button { width: 20px; height: 20px; }
+.monitor-hint { display: flex; align-items: center; gap: 5px; padding: 4px 12px; color: var(--text-dim); }
+.monitor-empty { padding: 6px 12px 12px; color: var(--text-muted); display: flex; flex-direction: column; gap: 10px; }
+.monitor-empty button, .monitor-plain-row button, .monitor-plain-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-raised); color: var(--text); }
+
+.monitor-folders { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 6px; }
+.monitor-folder { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 0 1px 0 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-raised); color: var(--text-muted); white-space: nowrap; }
+.monitor-folder.failed { border-color: var(--red); color: var(--red); }
+.monitor-folder-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.monitor-folder em { font-style: normal; color: var(--red); }
+.monitor-folder button { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: var(--text-dim); }
+.monitor-folder button:hover { background: var(--hover); color: var(--text); }
+
+.monitor-repos { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 4px; }
+.monitor-compact .monitor-repos { flex: none; max-height: 38vh; }
+.monitor-group + .monitor-group { margin-top: 4px; border-top: 1px solid var(--border-soft); }
+.monitor-group-title { padding: 6px 8px 2px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-repo { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; min-height: 28px; padding: 2px 6px 2px 8px; border-radius: var(--radius); color: var(--text-muted); text-align: left; }
+.monitor-repo:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.monitor-repo.active { background: var(--active); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.monitor-repo.danger .monitor-repo-name, .monitor-repo.error .monitor-repo-name { color: var(--red); }
+.monitor-repo.warn .monitor-repo-name { color: var(--yellow); }
+.monitor-repo-icon { flex-shrink: 0; font-style: normal; font-size: 11px; line-height: 1; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+.monitor-repo-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-repo-branch { flex-shrink: 1; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1)); }
+.monitor-repo-markers { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.monitor-platform { padding: 0 5px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim); font-style: normal; font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 15px; }
+.monitor-platform.github { border-color: var(--accent-border); background: var(--accent-bg); color: var(--accent); }
+.monitor-platform.gitee { border-color: color-mix(in srgb, var(--red) 40%, transparent); background: var(--red-bg); color: var(--red); }
+.monitor-submodule { padding: 0 5px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim); font-style: normal; font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 15px; }
+.monitor-sync-count { color: var(--text-dim); font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1)); white-space: nowrap; }
+.monitor-marker { flex-shrink: 0; font-style: normal; font-size: 11px; line-height: 1; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+/* ⚫ 在深色主题下容易看不见，加一圈细边把它和背景分开。 */
+.monitor-marker:not(.warn) { text-shadow: 0 0 2px var(--text-muted), 0 0 1px var(--text-muted); }
+.monitor-marker.warn { font-size: 12px; }
+
+.monitor-plain { padding: 4px 10px 6px; border-top: 1px solid var(--border-soft); }
+.monitor .monitor-plain-toggle { border-color: transparent; background: transparent; color: var(--text-muted); padding-left: 2px; }
+.monitor-plain-row { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 8px; }
+.monitor-plain-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+
+.monitor-legend { flex-shrink: 0; padding: 4px 12px 8px; border-top: 1px solid var(--border-soft); color: var(--text-dim); }
+.monitor-legend summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-legend ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
+.monitor-compact .monitor-legend ul { grid-template-columns: 1fr; }
+.monitor-legend li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; line-height: 1.4; }
+.monitor-legend i { flex-shrink: 0; width: 14px; font-style: normal; font-size: 11px; line-height: 1.3; text-align: center; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+
+.monitor-settings { flex-shrink: 0; padding: 6px 12px 10px; border-top: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 6px; }
+.monitor-setting { display: flex; align-items: center; gap: 7px; color: var(--text-muted); }
+.monitor-setting input[type="number"] { width: 64px; margin-left: auto; padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--input); color: var(--text); }
+.monitor-settings .monitor-hint { padding: 2px 0 0; align-items: flex-start; line-height: 1.5; }
+
+/* 欢迎页：左侧一栏是监控目录，右侧仍居中显示原来的欢迎内容。 */
+.welcome.with-monitor { padding-left: 412px; }
+.welcome-monitor { position: absolute; top: 0; left: 0; bottom: 0; width: 398px; padding: 10px 0; border-right: 1px solid var(--border); background: var(--panel-soft); display: flex; flex-direction: column; min-height: 0; }
+.welcome-monitor .monitor { flex: 1; min-height: 0; }
+
+/* ===== 初始化向导 ===== */
+.init-wizard { width: 760px; max-width: 94vw; height: 660px; max-height: 90vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); overflow: hidden; color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); }
+.init-wizard h2 { margin: 0; font-size: calc(15px * var(--ui-font-scale, 1)); }
+.init-wizard h3 { margin: 0 0 8px; font-size: calc(12px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text); display: flex; align-items: baseline; gap: 8px; }
+.init-wizard h3 span { font-weight: 400; color: var(--text-dim); }
+.init-wizard header { display: flex; align-items: center; gap: 8px; height: 46px; min-height: 46px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--border); }
+.init-wizard header .init-folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.init-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+.init-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; }
+.init-template { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-soft); color: var(--text-muted); text-align: left; }
+.init-template:hover:not(:disabled) { border-color: var(--accent-border); color: var(--text); }
+.init-template[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
+.init-template strong { font-weight: 600; }
+.init-template small { color: var(--text-dim); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.35; }
+.init-note, .init-hint { margin: 0; color: var(--text-dim); line-height: 1.5; }
+.init-pad { padding: 12px; }
+.init-warning { margin: 0 0 6px; padding: 5px 9px; border-radius: var(--radius); background: var(--yellow-bg); color: var(--yellow); }
+.init-files { flex: 1; min-height: 160px; display: flex; flex-direction: column; }
+.init-file-list { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-soft); }
+.init-entry { border-bottom: 1px solid var(--border-soft); }
+.init-entry:last-child { border-bottom: 0; }
+.init-entry-row { display: flex; align-items: center; gap: 8px; padding: 5px 9px; }
+.init-entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: calc(12px * var(--ui-font-scale, 1)); }
+.init-entry-meta { flex-shrink: 0; color: var(--text-dim); font-size: calc(11px * var(--ui-font-scale, 1)); white-space: nowrap; }
+.init-entry-row.warn .init-entry-name { color: var(--yellow); }
+.init-entry-detail { margin: 0; padding: 0 9px 6px 30px; color: var(--text-dim); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.5; }
+.init-entry-detail pre { margin: 4px 0 0; padding: 6px 8px; border-radius: var(--radius); background: var(--input); color: var(--text-muted); font-family: var(--mono); white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; }
+.init-options { display: flex; flex-direction: column; gap: 4px; }
+.init-options label { display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); }
+.init-options input, .init-options textarea { padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--input); color: var(--text); font: inherit; resize: vertical; }
+.init-options textarea { min-height: 44px; }
+.init-remotes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.init-result { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
+.init-result p { margin: 0; color: var(--text-muted); line-height: 1.6; max-width: 460px; }
+.init-result .init-ok { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: calc(15px * var(--ui-font-scale, 1)); font-weight: 600; }
+.init-wizard .init-error { margin: 0 16px; padding: 7px 10px; border-radius: var(--radius); background: var(--red-bg); color: var(--red); white-space: pre-wrap; word-break: break-word; max-height: 110px; overflow: auto; }
+.init-wizard footer { display: flex; justify-content: flex-end; align-items: center; gap: 9px; padding: 10px 16px; border-top: 1px solid var(--border); }

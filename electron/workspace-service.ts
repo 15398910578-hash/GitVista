@@ -6,6 +6,8 @@ import type { WorkspaceDirectory, WorkspaceScan } from '../shared/types';
 
 const SKIP = new Set(['.git', 'node_modules', '.idea', '.vscode', '.venv', 'venv', '__pycache__', '.gradle', 'target', 'dist', 'build', 'out', 'coverage', '$recycle.bin', 'system volume information']);
 const key = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
+/** 监控目录列出「未初始化的文件夹」时沿用同一份跳过名单，与子仓库发现的结果保持一致。 */
+export function isSkippedFolder(name: string): boolean { return SKIP.has(name.toLowerCase()); }
 
 /** Filesystem browsing is scoped to the approved parent, never Git metadata or links. */
 async function workspacePath(root: string, relative: unknown = ''): Promise<string> {

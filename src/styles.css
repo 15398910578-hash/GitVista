@@ -1596,3 +1596,12 @@ kbd { font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1));
   .theme-control select { max-width: 92px; }
   .branch-control select { max-width: 105px; }
 }
+
+/* 本地变更：有改动的文件名按状态着色，与 VSCode 的源代码管理装饰一致。 */
+.change-row.git-file-modified .change-file, .change-row.git-file-modified .change-file span { color: var(--yellow); }
+.change-row.git-file-added .change-file, .change-row.git-file-added .change-file span { color: var(--green); }
+.change-row.git-file-deleted .change-file, .change-row.git-file-deleted .change-file span { color: var(--red); }
+.change-row.git-file-conflict .change-file, .change-row.git-file-conflict .change-file span { color: var(--red); }
+
+/* 文件目录：包含未同步改动的文件夹，文件夹名着色（对应 VSCode 的装饰）。 */
+.tree-folder.changed > span { color: var(--accent); }
