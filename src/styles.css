@@ -5,7 +5,7 @@
    ========================================================================== */
 
 :root {
-  font-family: "Inter", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--app-font, "Inter", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
   color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -51,7 +51,7 @@
   --shadow-lg: 0 2px 6px #0007, 0 24px 64px #00000073;
   --radius: 5px;
   --radius-lg: 8px;
-  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --mono: var(--code-font, "Cascadia Code", "JetBrains Mono", Consolas, monospace);
 }
 
 /* 浅色主题共享高对比语义色和浅色控件，各配色在下方覆盖表面与强调色。 */

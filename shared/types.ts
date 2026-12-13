@@ -35,8 +35,8 @@ export type CloseBehavior = 'ask' | 'tray' | 'quit';
 export interface WindowClosePrompt { id: string; kind: 'choice' | 'busy' }
 export interface WindowCloseResponse { id: string; action: 'tray' | 'quit' | 'cancel'; remember: boolean }
 export type UiFontSize = 'small' | 'normal' | 'large' | 'extraLarge';
-export interface AppPreferences { language: AppLanguage; theme: AppTheme; gitPath: string; pullStrategy: 'ff-only' | 'merge' | 'rebase'; diffView: 'split' | 'unified'; codeFontSize: number; wordWrap: boolean; closeBehavior: CloseBehavior; uiFontSize: UiFontSize }
-export const DEFAULT_PREFERENCES: AppPreferences = { language: 'en', theme: 'darcula', gitPath: 'git', pullStrategy: 'ff-only', diffView: 'split', codeFontSize: 12, wordWrap: false, closeBehavior: 'ask', uiFontSize: 'normal' };
+export interface AppPreferences { language: AppLanguage; theme: AppTheme; gitPath: string; pullStrategy: 'ff-only' | 'merge' | 'rebase'; diffView: 'split' | 'unified'; codeFontSize: number; wordWrap: boolean; closeBehavior: CloseBehavior; uiFontSize: UiFontSize; uiFontFamily: string; uiFontFamilyCustom: string; codeFontFamily: string; codeFontFamilyCustom: string }
+export const DEFAULT_PREFERENCES: AppPreferences = { language: 'en', theme: 'darcula', gitPath: 'git', pullStrategy: 'ff-only', diffView: 'split', codeFontSize: 12, wordWrap: false, closeBehavior: 'ask', uiFontSize: 'normal', uiFontFamily: 'system', uiFontFamilyCustom: '', codeFontFamily: '', codeFontFamilyCustom: '' };
 export interface AppSettings extends AppPreferences { repos: RepoEntry[]; lastRepo?: string; }
 export interface IdentityFields { name: string; email: string }
 export interface GitIdentity { local: IdentityFields; global: IdentityFields; effective: IdentityFields }

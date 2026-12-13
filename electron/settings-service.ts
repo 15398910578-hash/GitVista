@@ -7,6 +7,18 @@ const PULL_STRATEGIES = ['ff-only', 'merge', 'rebase'];
 const DIFF_VIEWS = ['split', 'unified'];
 const CLOSE_BEHAVIORS = ['ask', 'tray', 'quit'];
 const UI_FONT_SIZES = ['small', 'normal', 'large', 'extraLarge'];
+const UI_FONT_FAMILY_PRESETS = ['system', 'Microsoft YaHei', 'Segoe UI', 'Inter', 'custom'];
+const CODE_FONT_FAMILY_PRESETS = ['', 'Cascadia Code', 'Consolas', 'JetBrains Mono', 'custom'];
+
+/** 字体名会写进 CSS font-family：剔除引号、分号、反斜杠、大括号等可注入字符，限制长度。 */
+function sanitizeFontFamily(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/["'`\\;{}<>[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+/** 字体族偏好必须在预设名单里（custom 表示使用自定义输入），否则回退默认值。 */
+function validateFontFamily(value: unknown, presets: string[], fallback: string): string {
+  return typeof value === 'string' && presets.includes(value) ? value : fallback;
+}
 
 export function normalizeGitPath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 8192 || /[\0\r\n]/.test(value)) throw new Error('Git 路径格式不正确。');
@@ -18,8 +30,7 @@ export function normalizeGitPath(value: unknown): string {
   return path.normalize(candidate);
 }
 
-export function validatePreferences(value: unknown): AppPreferences {
-  if (!value || typeof value !== 'object') throw new Error('设置内容不正确。');
+export function validatePreferences(value: unknown): AppPreferences {  if (!value || typeof value !== 'object') throw new Error('设置内容不正确。');
   const source = value as Record<string, unknown>;
   if (!APP_THEMES.includes(source.theme as AppTheme)) throw new Error('不支持的主题。');
   if (!PULL_STRATEGIES.includes(source.pullStrategy as string)) throw new Error('不支持的默认拉取策略。');
@@ -36,6 +47,10 @@ export function validatePreferences(value: unknown): AppPreferences {
     codeFontSize: source.codeFontSize, wordWrap: source.wordWrap,
     closeBehavior: source.closeBehavior as AppPreferences['closeBehavior'] ?? DEFAULT_PREFERENCES.closeBehavior,
     uiFontSize: source.uiFontSize as AppPreferences['uiFontSize'] ?? DEFAULT_PREFERENCES.uiFontSize,
+    uiFontFamily: validateFontFamily(source.uiFontFamily, UI_FONT_FAMILY_PRESETS, DEFAULT_PREFERENCES.uiFontFamily),
+    uiFontFamilyCustom: sanitizeFontFamily(source.uiFontFamilyCustom),
+    codeFontFamily: validateFontFamily(source.codeFontFamily, CODE_FONT_FAMILY_PRESETS, DEFAULT_PREFERENCES.codeFontFamily),
+    codeFontFamilyCustom: sanitizeFontFamily(source.codeFontFamilyCustom),
   };
 }
 
@@ -66,5 +81,9 @@ export function normalizeSettings(value: unknown): AppSettings {
     wordWrap: typeof source.wordWrap === 'boolean' ? source.wordWrap : DEFAULT_PREFERENCES.wordWrap,
     closeBehavior: CLOSE_BEHAVIORS.includes(source.closeBehavior as string) ? source.closeBehavior as AppPreferences['closeBehavior'] : DEFAULT_PREFERENCES.closeBehavior,
     uiFontSize: UI_FONT_SIZES.includes(source.uiFontSize as string) ? source.uiFontSize as AppPreferences['uiFontSize'] : DEFAULT_PREFERENCES.uiFontSize,
+    uiFontFamily: validateFontFamily(source.uiFontFamily, UI_FONT_FAMILY_PRESETS, DEFAULT_PREFERENCES.uiFontFamily),
+    uiFontFamilyCustom: sanitizeFontFamily(source.uiFontFamilyCustom),
+    codeFontFamily: validateFontFamily(source.codeFontFamily, CODE_FONT_FAMILY_PRESETS, DEFAULT_PREFERENCES.codeFontFamily),
+    codeFontFamilyCustom: sanitizeFontFamily(source.codeFontFamilyCustom),
   };
 }

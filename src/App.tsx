@@ -18,7 +18,7 @@ import FileIcon from './components/FileIcon';
 import { fileStatusClass } from './lib/file-presentation';
 import { I18nProvider, useI18n, type Translate } from './lib/i18n';
 import { clamp, usePanelSize } from './lib/panel-preferences';
-import { applyUiFontSize } from './lib/ui-font';
+import { applyUiFont } from './lib/ui-font';
 import { RotateCcw, WrapText } from 'lucide-react';
 import RepositoryDialog from './components/RepositoryDialog';
 import PushCommitFiles from './components/PushCommitFiles';
@@ -302,7 +302,7 @@ function Workbench({ onLanguageChange }: { onLanguageChange: (language: AppLangu
 
   useEffect(() => { let alive = true; api.settings().then(async s => { if (!alive) return; setSettings(s); setSplit(s.diffView === 'split'); if (s.lastRepo) { const entry = s.repos.find(entry => entry.path === s.lastRepo); if (entry?.kind === 'workspace') { setWorkspaceEntry(entry); setSidebar(true); setDockTab('repositories'); } else { repoRef.current = s.lastRepo; setRepo(s.lastRepo); await refresh(s.lastRepo, true); } } }).catch(e => setError(ErrorText(e))); return () => { alive = false; }; }, []);
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
-  useEffect(() => { applyUiFontSize(settings.uiFontSize); }, [settings.uiFontSize]);
+  useEffect(() => { applyUiFont(settings); }, [settings]);
   useEffect(() => api.onPreferencesChanged(preferences => { setSettings(current => ({ ...current, ...preferences })); onLanguageChange(preferences.language); }), [api, onLanguageChange]);
   useEffect(() => { if (notice) { const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); } }, [notice]);
   useEffect(() => { const listener = (e: KeyboardEvent) => { if (document.querySelector('.mini-bar, .mini-edge')) return; if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (!busy && !tool && !cloneOpen && !credentialsOpen && !result && !settingsOpen && !pushOpen) setSettingsOpen(true); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); if (!busy && !tool && !cloneOpen && !credentialsOpen && !result && !settingsOpen && !pushOpen) void openRepo(); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') { e.preventDefault(); if (!settingsOpen && !busy && !tool && !cloneOpen && !credentialsOpen && !result && !pushOpen) void refresh(); } if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && (e.target as HTMLElement).classList.contains('commit-message') && !tool && !cloneOpen && !credentialsOpen && !result && !settingsOpen && !pushOpen) { e.preventDefault(); void commit(); } if (e.key === 'Escape' && !busy) { setTool(null); setMore(false); setResult(null); setCloneOpen(false); setOpLogOpen(false); setSyncOpen(false); } }; window.addEventListener('keydown', listener); return () => window.removeEventListener('keydown', listener); }, [openRepo, refresh, commit, tool, cloneOpen, credentialsOpen, result, busy, settingsOpen, pushOpen]);
