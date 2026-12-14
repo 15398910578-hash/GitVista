@@ -66,6 +66,7 @@ const api: GitVistaApi = {
   testSyncProxy: () => ipcRenderer.invoke('gv:sync:proxy:test'),
   detectSyncProxy: () => ipcRenderer.invoke('gv:sync:proxy:detect'),
   setSyncRepoProxy: (repo, proxy) => ipcRenderer.invoke('gv:sync:repo:proxy', repo, proxy),
+  createSyncRemote: (repo, platform, options) => ipcRenderer.invoke('gv:sync:remote:create', repo, platform, options),
   rulesMatches: () => ipcRenderer.invoke('gv:sync:rules:matches'),
   syncOverview: repo => ipcRenderer.invoke('gv:sync:overview', repo),
   bindSyncRemotes: (repo, binding) => ipcRenderer.invoke('gv:sync:bind', repo, binding),

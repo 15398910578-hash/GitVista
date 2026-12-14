@@ -13,7 +13,7 @@ import { matchPathRules } from './path-rules';
 import { CredentialStore, DEFAULT_TOKEN_USERNAME, validToken, validTokenUsername } from './credential-store';
 import { pathKey, SyncConfigStore } from './sync-config';
 import { PLATFORMS } from '../shared/types';
-import type { DetectedProxy, Platform, ProxySetting, ProxyTestResult, PushOutcome, RemoteBinding, SyncConfig, SyncFailure, SyncOverview, SyncPlan, SyncResult, SyncStep, SyncTokensStatus } from '../shared/types';
+import type { DetectedProxy, Platform, ProxySetting, ProxyTestResult, PushOutcome, RemoteBinding, RemoteCreateOptions, SyncConfig, SyncFailure, SyncOverview, SyncPlan, SyncResult, SyncStep, SyncTokensStatus } from '../shared/types';
 
 const LABEL: Record<Platform, string> = { github: 'GitHub', gitee: 'Gitee' };
 
@@ -21,6 +21,46 @@ function platformOf(value: unknown): Platform {
   const platform = PLATFORMS.find(item => item === value);
   if (!platform) throw new Error('不支持的平台。');
   return platform;
+}
+
+export interface RemoteCreateResult { ok: boolean; created: boolean; url?: string; message: string }
+
+/** 用平台 API 创建个人仓库：GitHub 走 /user/repos，Gitee 走 /api/v5/user/repos。令牌通过临时文件传递。 */
+export async function createRemoteViaApi(platform: Platform, token: string, options: { name: string; isPrivate: boolean; description: string }): Promise<RemoteCreateResult> {
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'gitvista-create-'));
+  const bodyFile = path.join(temporary, 'body.json');
+  const outputFile = path.join(temporary, 'out.json');
+  try {
+    const body = platform === 'github'
+      ? JSON.stringify({ name: options.name, private: options.isPrivate, description: options.description || undefined })
+      : JSON.stringify({ name: options.name, private: options.isPrivate, description: options.description || undefined, access_token: token });
+    await fs.writeFile(bodyFile, body, { mode: 0o600 });
+    const args = platform === 'github'
+      ? ['-s', '-o', outputFile, '-w', '%{http_code}', '--max-time', '30', '-X', 'POST', '-H', 'Accept: application/vnd.github+json', '-H', 'Authorization: Bearer ' + token, '-H', 'Content-Type: application/json', '--data', '@' + bodyFile, 'https://api.github.com/user/repos']
+      : ['-s', '-o', outputFile, '-w', '%{http_code}', '--max-time', '30', '-X', 'POST', '-H', 'Content-Type: application/json', '--data', '@' + bodyFile, 'https://gitee.com/api/v5/user/repos'];
+    const code = await new Promise<string>((resolve, reject) => {
+      execFile('curl', args, { windowsHide: true, timeout: 35_000, encoding: 'utf8' }, (error, stdout) => {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') reject(Object.assign(new Error('NO_CURL')));
+        else if (error) reject(Object.assign(new Error('UNREACHABLE')));
+        else resolve(stdout.trim());
+      });
+    });
+    let parsed: { html_url?: unknown; clone_url?: unknown; message?: unknown } = {};
+    try { parsed = JSON.parse(await fs.readFile(outputFile, 'utf8')); } catch { /* 响应非 JSON：按失败处理 */ }
+    const url = typeof parsed.html_url === 'string' ? parsed.html_url : typeof parsed.clone_url === 'string' ? parsed.clone_url : undefined;
+    if (code === '201' && url) return { ok: true, created: true, url, message: '' };
+    const messageText = typeof parsed.message === 'string' ? parsed.message.slice(0, 300) : '';
+    if (/already exist/i.test(messageText)) return { ok: false, created: false, message: '同名远程仓库已存在：直接填入地址绑定即可。' };
+    if (code === '401' || code === '403') return { ok: false, created: false, message: '令牌无效或缺少创建仓库的权限（GitHub 细粒度令牌需要勾选仓库管理权限）。' };
+    if (code === '000') return { ok: false, created: false, message: '无法连接平台网站：请检查网络；国内访问 GitHub 通常需要代理。' };
+    return { ok: false, created: false, message: '创建失败：平台返回了非预期的响应，请稍后再试。' };
+  } catch (error) {
+    const kind = (error as Error).message;
+    if (kind === 'NO_CURL') return { ok: false, created: false, message: '本机没有可用的 curl，无法自动创建远程仓库。' };
+    return { ok: false, created: false, message: '无法连接平台网站：请检查网络；国内访问 GitHub 通常需要代理。' };
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true });
+  }
 }
 
 export interface TokenVerification { ok: boolean; login?: string; message?: string }
@@ -231,6 +271,18 @@ export class SyncService {
       if (!target.bound && ruleMatch.platforms.includes(target.platform)) { target.ruleSuggested = true; target.rule = ruleMatch.rule; }
     }
     return { preview, failures: this.config.current.pushState[key] || {}, tokens: await this.tokens(), proxyEnabled: this.config.current.proxy.github.enabled, repoProxy: this.config.current.repos[key]?.proxy || null };
+  }
+
+  /** 用已保存的平台令牌自动创建远程仓库（默认私有），并绑定为该平台的远程。 */
+  async createRemoteAndBind(repoPath: string, platformValue: unknown, options: RemoteCreateOptions): Promise<SyncOverview> {
+    const platform = platformOf(platformValue);
+    const token = await this.credentials.get(platform);
+    if (!token) throw new Error('尚未保存该平台的访问令牌，无法自动创建远程仓库。');
+    const name = typeof options?.name === 'string' && options.name.trim() ? options.name.trim() : path.basename(repoPath);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name)) throw new Error('仓库名称仅支持字母、数字、点、横线和下划线，且需以字母或数字开头。');
+    const result = await createRemoteViaApi(platform, token, { name, isPrivate: options?.isPrivate === true, description: typeof options?.description === 'string' ? options.description.slice(0, 190) : '' });
+    if (!result.ok) throw new Error(result.message);
+    return await this.bind(repoPath, { [platform]: { url: result.url! } });
   }
 
   /** 设置此仓库单独的 GitHub 代理；proxy 为 null 表示恢复跟随全局。 */

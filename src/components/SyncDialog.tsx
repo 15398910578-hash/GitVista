@@ -36,8 +36,13 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
   const [message, setMessage] = useState('');
   const [pull, setPull] = useState(true);
   // busy 是稳定的状态键，不拿翻译后的文字做比较。
-  const [busy, setBusy] = useState<'' | 'bind' | 'fetch' | 'proxy' | 'run' | 'retry' | 'unbind'>('');
+  const [busy, setBusy] = useState<'' | 'bind' | 'create' | 'fetch' | 'proxy' | 'run' | 'retry' | 'unbind'>('');
   const [binding, setBinding] = useState<Platform>();
+  // 自动创建远程仓库：表单针对哪个平台，以及名称/私有/描述
+  const [createForm, setCreateForm] = useState<Platform>();
+  const [createName, setCreateName] = useState('');
+  const [createPrivate, setCreatePrivate] = useState(true);
+  const [createDesc, setCreateDesc] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [steps, setSteps] = useState<SyncStep[]>([]);
@@ -144,6 +149,19 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
     } catch (cause) { if (mounted.current) setError(text(cause)); }
     finally { end(); }
   };
+  const createRemote = async (platform: Platform) => {
+    if (busy || !createName.trim()) return;
+    begin('create', t('自动创建远程…'));
+    try {
+      const value = await window.gitvista.createSyncRemote(repo, platform, { name: createName.trim(), isPrivate: createPrivate, description: createDesc.trim() });
+      if (!mounted.current) return;
+      setOverview(value);
+      setSelected(current => ({ ...current, [platform]: true }));
+      setCreateForm(undefined); setCreateName(''); setCreateDesc('');
+      setNotice(t('远程仓库已创建并绑定。'));
+    } catch (cause) { if (mounted.current) setError(text(cause)); }
+    finally { end(); }
+  };
   const saveProxy = async () => {
     if (busy || !proxyDraft || !proxyDraft.host.trim()) { setNotice(t('代理地址为空：请填写后再保存。')); return; }
     begin('proxy', t('保存代理设置…'));
@@ -221,6 +239,13 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
                     <input className="sync-bind-url" value={urls[target.platform] || ''} spellCheck={false} disabled={!!busy} placeholder={`https://${target.platform === 'github' ? 'github.com' : 'gitee.com'}/${t('用户名/仓库')}.git`} aria-label={t('{0} 远程地址', PLATFORM_LABEL[target.platform])} onChange={event => setUrls(current => ({ ...current, [target.platform]: event.target.value }))} />
                     <label className="sync-branch"><span>{t('目标分支')}</span><input value={branches[target.platform] ?? target.branch} spellCheck={false} disabled={!!busy} onChange={event => setBranches(current => ({ ...current, [target.platform]: event.target.value }))} /></label>
                     <button type="button" className="secondary-button" disabled={!!busy || !(urls[target.platform] || '').trim()} onClick={() => void bind(target.platform)}>{busy === 'bind' && binding === target.platform ? <Loader2 size={14} className="spin" /> : <Link2 size={14} />}{t('绑定')}</button>
+                    <button type="button" className="text-button" disabled={!!busy} onClick={() => { setCreateForm(createForm === target.platform ? undefined : target.platform); setCreateName(basename(repo)); setCreatePrivate(true); setCreateDesc(''); }}>{t('自动创建远程…')}</button>
+                    {createForm === target.platform && <div className="sync-create">
+                      <label className="form-field"><span>{t('仓库名称')}<small>{t('仅支持字母、数字、点、横线和下划线')}</small></span><input aria-label={t('仓库名称')} spellCheck={false} maxLength={100} value={createName} disabled={!!busy} onChange={event => setCreateName(event.target.value)} /></label>
+                      <label className="sync-create-private"><input type="checkbox" checked={createPrivate} disabled={!!busy} onChange={event => setCreatePrivate(event.target.checked)} />{t('私有仓库')}</label>
+                      <label className="form-field"><span>{t('描述（可选）')}</span><input aria-label={t('描述（可选）')} maxLength={190} value={createDesc} disabled={!!busy} onChange={event => setCreateDesc(event.target.value)} /></label>
+                      <button type="button" className="secondary-button" disabled={!!busy || !createName.trim()} onClick={() => void createRemote(target.platform)}>{busy === 'create' && binding === target.platform ? <Loader2 size={14} className="spin" /> : <Zap size={14} />}{t('创建并绑定')}</button>
+                    </div>}
                     {target.ruleSuggested && target.rule && <span className="sync-note warn" title={t('按路径规则自动绑定平台，手动绑定过的仓库不受影响。')}><Zap size={13} />{t('路径规则 {0} 建议绑定此平台', target.rule)}</span>}
                   </div>}
                 </div>

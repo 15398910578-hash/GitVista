@@ -35,8 +35,8 @@ export type CloseBehavior = 'ask' | 'tray' | 'quit';
 export interface WindowClosePrompt { id: string; kind: 'choice' | 'busy' }
 export interface WindowCloseResponse { id: string; action: 'tray' | 'quit' | 'cancel'; remember: boolean }
 export type UiFontSize = 'small' | 'normal' | 'large' | 'extraLarge';
-export interface AppPreferences { language: AppLanguage; theme: AppTheme; gitPath: string; pullStrategy: 'ff-only' | 'merge' | 'rebase'; diffView: 'split' | 'unified'; codeFontSize: number; wordWrap: boolean; closeBehavior: CloseBehavior; uiFontSize: UiFontSize; uiFontFamily: string; uiFontFamilyCustom: string; codeFontFamily: string; codeFontFamilyCustom: string }
-export const DEFAULT_PREFERENCES: AppPreferences = { language: 'en', theme: 'darcula', gitPath: 'git', pullStrategy: 'ff-only', diffView: 'split', codeFontSize: 12, wordWrap: false, closeBehavior: 'ask', uiFontSize: 'normal', uiFontFamily: 'system', uiFontFamilyCustom: '', codeFontFamily: '', codeFontFamilyCustom: '' };
+export interface AppPreferences { language: AppLanguage; theme: AppTheme; gitPath: string; pullStrategy: 'ff-only' | 'merge' | 'rebase'; diffView: 'split' | 'unified'; codeFontSize: number; wordWrap: boolean; closeBehavior: CloseBehavior; uiFontSize: UiFontSize; uiFontFamily: string; uiFontFamilyCustom: string; codeFontFamily: string; codeFontFamilyCustom: string; commitTemplates: string[] }
+export const DEFAULT_PREFERENCES: AppPreferences = { language: 'en', theme: 'darcula', gitPath: 'git', pullStrategy: 'ff-only', diffView: 'split', codeFontSize: 12, wordWrap: false, closeBehavior: 'ask', uiFontSize: 'normal', uiFontFamily: 'system', uiFontFamilyCustom: '', codeFontFamily: '', codeFontFamilyCustom: '', commitTemplates: ['feat: ', 'fix: ', 'docs: ', 'style: ', 'refactor: ', 'perf: ', 'test: ', 'chore: '] };
 export interface AppSettings extends AppPreferences { repos: RepoEntry[]; lastRepo?: string; }
 export interface IdentityFields { name: string; email: string }
 export interface GitIdentity { local: IdentityFields; global: IdentityFields; effective: IdentityFields }
@@ -120,6 +120,8 @@ export interface GitVistaApi {
   detectSyncProxy(): Promise<DetectedProxy>;
   /** 设置此仓库单独的 GitHub 代理；proxy 为 null 表示恢复跟随全局。 */
   setSyncRepoProxy(repo: string, proxy: ProxySetting | null): Promise<SyncOverview>;
+  /** 用已保存的平台令牌自动创建远程仓库，并绑定为该平台的远程。 */
+  createSyncRemote(repo: string, platform: Platform, options: RemoteCreateOptions): Promise<SyncOverview>;
   /** 每条路径映射规则命中的仓库列表（设置页展示用）。 */
   rulesMatches(): Promise<{ rule: string; platforms: Platform[]; repos: string[] }[]>;
   syncOverview(repo: string): Promise<SyncOverview>;
@@ -235,5 +237,7 @@ export interface InitWarning { text: string; values?: number[] }
 export interface InitPreview { entries: InitPreviewEntry[]; totalFiles: number; totalBytes: number; existingIgnore: boolean; truncated: boolean; warnings: InitWarning[] }
 export interface InitRequest { templateId: string | null; include: string[]; message: string; remotes: Partial<Record<Platform, string>> }
 export type SyncConfigPatch = { addFolder?: string; removeFolder?: string; settings?: Partial<SyncSettings>; proxy?: { github: ProxySetting }; rules?: PathRule[]; repoProxy?: { repo: string; proxy: ProxySetting | null } };
+export interface RemoteCreateOptions { name: string; isPrivate: boolean; description: string }
+export interface RemoteCreateResult { ok: boolean; created: boolean; url?: string; message: string }
 export interface DetectedProxy { found: boolean; source?: 'system' | 'git'; type: 'http' | 'socks5'; host: string; port: number }
 export interface ProxyTestResult { ok: boolean; latencyMs?: number; message: string }

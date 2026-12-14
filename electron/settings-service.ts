@@ -51,6 +51,9 @@ export function validatePreferences(value: unknown): AppPreferences {  if (!valu
     uiFontFamilyCustom: sanitizeFontFamily(source.uiFontFamilyCustom),
     codeFontFamily: validateFontFamily(source.codeFontFamily, CODE_FONT_FAMILY_PRESETS, DEFAULT_PREFERENCES.codeFontFamily),
     codeFontFamilyCustom: sanitizeFontFamily(source.codeFontFamilyCustom),
+    commitTemplates: Array.isArray(source.commitTemplates)
+      ? source.commitTemplates.filter(item => typeof item === 'string' && item.length > 0 && item.length <= 500).slice(0, 20)
+      : DEFAULT_PREFERENCES.commitTemplates,
   };
 }
 
@@ -85,5 +88,8 @@ export function normalizeSettings(value: unknown): AppSettings {
     uiFontFamilyCustom: sanitizeFontFamily(source.uiFontFamilyCustom),
     codeFontFamily: validateFontFamily(source.codeFontFamily, CODE_FONT_FAMILY_PRESETS, DEFAULT_PREFERENCES.codeFontFamily),
     codeFontFamilyCustom: sanitizeFontFamily(source.codeFontFamilyCustom),
+    commitTemplates: Array.isArray(source.commitTemplates)
+      ? source.commitTemplates.filter(item => typeof item === 'string' && item.length > 0 && item.length <= 500).slice(0, 20)
+      : DEFAULT_PREFERENCES.commitTemplates,
   };
 }

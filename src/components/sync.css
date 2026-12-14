@@ -71,6 +71,12 @@
 .proxy-test-result.ok { color: var(--green); }
 .proxy-test-result.fail { color: var(--red); }
 
+/* 自动创建远程仓库表单（一键同步窗口内） */
+.sync-create { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; width: 100%; padding: 6px 8px; border: 1px dashed var(--accent-border); border-radius: var(--radius); background: var(--panel-soft); }
+.sync-create .form-field { margin: 0; }
+.sync-create .form-field input { width: 160px; }
+.sync-create-private { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); white-space: nowrap; padding-bottom: 4px; }
+
 /* 路径映射规则 */
 .rules-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
 .rule-row { display: grid; grid-template-columns: minmax(200px, 1fr) auto auto auto; gap: 8px 12px; align-items: center; }

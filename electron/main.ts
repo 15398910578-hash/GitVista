@@ -575,6 +575,11 @@ function installHandlers() {
   handle('gv:sync:token:test', platform => requireSync().testToken(platform));
   handle('gv:sync:proxy:test', () => requireSync().testProxy());
   handle('gv:sync:proxy:detect', () => requireSync().detectSystemProxy());
+  handle('gv:sync:remote:create', async (repo, platformValue, options) => {
+    requireRepo(repo);
+    if (!options || typeof options !== 'object') throw new Error('创建参数不正确。');
+    return withOperation(() => requireSync().createRemoteAndBind(repo, platformValue, { name: options.name, isPrivate: options.isPrivate === true, description: typeof options.description === 'string' ? options.description : '' }));
+  });
   handle('gv:sync:repo:proxy', async (repo, proxy) => {
     requireRepo(repo);
     if (proxy !== null && (typeof proxy !== 'object' || typeof proxy.host !== 'string' || typeof proxy.port !== 'number')) throw new Error('代理设置不正确。');

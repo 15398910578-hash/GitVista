@@ -1605,3 +1605,8 @@ kbd { font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1));
 
 /* 文件目录：包含未同步改动的文件夹，文件夹名着色（对应 VSCode 的装饰）。 */
 .tree-folder.changed > span { color: var(--accent); }
+
+/* 提交信息模板 / 最近使用 下拉行 */
+.commit-insert-row { display: flex; gap: 6px; }
+.commit-insert { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--input); color: var(--text-dim); font-size: calc(11px * var(--ui-font-scale, 1)); cursor: pointer; }
+.commit-insert:focus { outline: none; border-color: var(--accent-border); color: var(--text); }
