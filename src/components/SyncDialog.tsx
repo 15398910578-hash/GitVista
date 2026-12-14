@@ -14,6 +14,13 @@ const basename = (value: string) => value.split(/[\\/]/).pop() || value;
 const shortUrl = (url: string) => url.replace(/^[a-z+]+:\/\//i, '').replace(/^(?:[^@/]+@)/, '');
 const statusLetter = (file: GitFile) => (file.conflict ? 'U' : file.index === '?' ? 'A' : (file.index !== ' ' ? file.index : file.worktree).trim() || 'M');
 const dedupGroupKey = (group: { host: string; path: string }) => `${group.host}|${group.path}`;
+/** 被合并移除的名字若正好是推送面板记住的远程，清掉失效记忆，避免推送预览报「远端不存在」。 */
+const clearRememberedPushRemote = (repo: string, drops: string[]) => {
+  try {
+    const key = `gitvista.pushRemote.${repo}`;
+    if (drops.includes(localStorage.getItem(key) || '')) localStorage.removeItem(key);
+  } catch { /* 忽略存储失败 */ }
+};
 
 /** 某个平台这次推送的处境，用来决定提示文字与颜色。 */
 function targetState(target: SyncTarget, t: Translate): { label: string; tone: string } {
@@ -210,6 +217,7 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
     try {
       const drops = queueItem.group.members.map(member => member.name).filter(name => name !== keep);
       await window.gitvista.dedupMerge(repo, keep, drops, remember);
+      clearRememberedPushRemote(repo, drops);
       setDedupResolved(current => current + 1);
       if (mounted.current) { await load(); onSynced(); setNotice(t('已保留 {0}，移除 {1}。', keep, drops.join('、'))); }
     } catch (cause) { if (mounted.current) { setError(text(cause)); await load().catch(() => undefined); } }

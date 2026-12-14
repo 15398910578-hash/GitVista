@@ -342,7 +342,16 @@ function Workbench({ onLanguageChange }: { onLanguageChange: (language: AppLangu
     const saved = (() => { try { return localStorage.getItem(`gitvista.pushRemote.${target}`) || ''; } catch { return ''; } })();
     setPushRemote(saved);
     try {
-      const preview = await api.query<PushPreview>(target, saved ? { type: 'pushPreview', remote: saved } : { type: 'pushPreview' });
+      let preview: PushPreview;
+      try {
+        preview = await api.query<PushPreview>(target, saved ? { type: 'pushPreview', remote: saved } : { type: 'pushPreview' });
+      } catch (error) {
+        // 记住的远程已不存在（被移除或合并掉）：回退到默认远程并清掉失效的记忆，不阻断推送预览。
+        if (!saved || target !== repoRef.current) throw error;
+        try { localStorage.removeItem(`gitvista.pushRemote.${target}`); } catch { /* 忽略存储失败 */ }
+        preview = await api.query<PushPreview>(target, { type: 'pushPreview' });
+        setPushRemote(preview.remote);
+      }
       if (target === repoRef.current) setPushPreview(preview);
     } catch (e) {
       if (target === repoRef.current) setPushError(ErrorText(e));

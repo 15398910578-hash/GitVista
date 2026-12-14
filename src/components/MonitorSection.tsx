@@ -8,6 +8,14 @@ import './monitor.css';
 
 export const PLATFORM_LABEL = { github: 'GitHub', gitee: 'Gitee' } as const;
 
+/** 被合并移除的名字若正好是推送面板记住的远程，清掉失效记忆（与 SyncDialog 同一规则）。 */
+const clearRememberedPushRemote = (repo: string, drops: string[]) => {
+  try {
+    const key = `gitvista.pushRemote.${repo}`;
+    if (drops.includes(localStorage.getItem(key) || '')) localStorage.removeItem(key);
+  } catch { /* 忽略存储失败 */ }
+};
+
 interface RepoState { icon: string; label: string; detail: string; tone: 'ok' | 'warn' | 'danger' | 'error' }
 const isDetached = (summary: RepoSummary) => /分离|detached/i.test(summary.branch);
 const samePath = (left: string, right: string) => /^[a-z]:/i.test(left) ? left.replace(/\\/g, '/').toLowerCase() === right.replace(/\\/g, '/').toLowerCase() : left === right;
@@ -151,6 +159,7 @@ export default function MonitorSection({ compact, current, onOpen }: Props) {
   const dedupMerge = async (item: DedupQueueItem, keep: string, remember: boolean) => {
     const drops = item.group.members.map(member => member.name).filter(name => name !== keep);
     await window.gitvista.dedupMerge(item.repo, keep, drops, remember);
+    clearRememberedPushRemote(item.repo, drops);
     setDedupQueue(current => current.filter(entry => entry !== item));
     setDedupResolved(value => value + 1);
     await window.gitvista.monitorRefresh();
@@ -170,6 +179,7 @@ export default function MonitorSection({ compact, current, onOpen }: Props) {
       const keep = item.group.members.find(member => member.conventional)!.name;
       const drops = item.group.members.map(member => member.name).filter(name => name !== keep);
       await window.gitvista.dedupMerge(item.repo, keep, drops, false);
+      clearRememberedPushRemote(item.repo, drops);
     }
     setDedupQueue(current => current.filter(entry => !targets.includes(entry)));
     setDedupResolved(value => value + targets.length);
