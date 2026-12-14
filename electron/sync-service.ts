@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as git from './git-service';
 import { matchPathRules } from './path-rules';
+import type { DuplicateRemoteService } from './remote-dedup-service';
 import { CredentialStore, DEFAULT_TOKEN_USERNAME, validToken, validTokenUsername } from './credential-store';
 import { pathKey, SyncConfigStore } from './sync-config';
 import { PLATFORMS } from '../shared/types';
@@ -183,6 +184,8 @@ export class SyncService {
   private readonly credentials: CredentialStore;
   private readonly running = new Set<string>();
   private progress: ((planId: string, step: SyncStep) => void) | undefined;
+  /** 重复远程检测与自动套用；由 main 注入（remote-dedup-service 不反向依赖本模块，避免循环引用）。 */
+  private dedup: DuplicateRemoteService | undefined;
 
   /** userData 目录用来存放钥匙串不可用时的加密令牌文件。 */
   constructor(private readonly config: SyncConfigStore, userData: string) {
@@ -192,6 +195,11 @@ export class SyncService {
     // 代理按仓库解析：仓库单独覆盖优先（enabled=false 表示此仓库强制直连），否则跟随全局。
     git.setGitHubProxyProvider(cwd => this.repoProxyFor(cwd));
   }
+
+  setDuplicateRemoteService(dedup: DuplicateRemoteService): void { this.dedup = dedup; }
+
+  /** 该仓库是否有一键同步正在进行；重复远程合并会据此拒绝（正在同步的仓库不提示、不合并）。 */
+  isRunning(repoPath: string): boolean { return this.running.has(pathKey(repoPath)); }
 
   private repoProxyFor(cwd: string): ProxySetting | undefined {
     const override = this.config.current.repos[pathKey(cwd)]?.proxy;
@@ -262,7 +270,7 @@ export class SyncService {
     return { found: false, type: 'http', host: '', port: 0 };
   }
 
-  /** 同步窗口的完整信息：预览、各平台上次推送失败的原因、令牌状态、代理是否启用。 */
+  /** 同步窗口的完整信息：预览、各平台上次推送失败的原因、令牌状态、代理是否启用、重复远程检测。 */
   async overview(repoPath: string): Promise<SyncOverview> {
     const key = pathKey(repoPath);
     const preview = await git.syncPreview(repoPath, PLATFORMS.map(platform => ({ platform, branch: this.config.current.repos[key]?.branches?.[platform] })));
@@ -270,7 +278,11 @@ export class SyncService {
     if (ruleMatch) for (const target of preview.targets) {
       if (!target.bound && ruleMatch.platforms.includes(target.platform)) { target.ruleSuggested = true; target.rule = ruleMatch.rule; }
     }
-    return { preview, failures: this.config.current.pushState[key] || {}, tokens: await this.tokens(), proxyEnabled: this.config.current.proxy.github.enabled, repoProxy: this.config.current.repos[key]?.proxy || null };
+    // 推送列表的协议标注（红绿 + 文字）：协议解析独立于 detectPlatform。
+    for (const target of preview.targets) if (target.url) target.protocol = git.remoteProtocol(target.url);
+    // 重复远程检测：bare / 子模块 / 操作进行中 / 正在同步 / 已关闭检查时返回 undefined，不提示。
+    const duplicates = this.dedup ? await this.dedup.detect(repoPath) : undefined;
+    return { preview, failures: this.config.current.pushState[key] || {}, tokens: await this.tokens(), proxyEnabled: this.config.current.proxy.github.enabled, repoProxy: this.config.current.repos[key]?.proxy || null, ...(duplicates ? { duplicates } : {}) };
   }
 
   /** 用已保存的平台令牌自动创建远程仓库（默认私有），并绑定为该平台的远程。 */
@@ -361,6 +373,9 @@ export class SyncService {
     if (!plan || typeof plan !== 'object' || typeof plan.repo !== 'string' || !plan.repo) throw new Error('同步计划不正确。');
     const key = pathKey(plan.repo);
     if (this.running.has(key)) throw new Error('这个仓库已有同步正在进行。');
+    // 重复远程的自动套用（已记住的决定 / keep-conventional 策略）必须发生在加入 running 之前：
+    // 合并内部也会做 running 校验。疑似相同组不会在这里被自动合并，失败则以明确原因中止本次同步。
+    if (this.dedup) await this.dedup.autoApply(plan.repo);
     this.running.add(key);
     // 推送结果在每一步结束时就落盘；这里收集写入任务，确保返回前全部完成。
     const writes: Promise<unknown>[] = [];

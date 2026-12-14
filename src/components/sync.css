@@ -11,6 +11,15 @@
 .sync-banner { display: flex; align-items: flex-start; gap: 7px; padding: 7px 10px; border-radius: var(--radius); }
 .sync-banner.danger { background: var(--red-bg); color: var(--red); }
 .sync-banner.ok { background: var(--green-bg); color: var(--green); }
+.sync-banner.warn { background: var(--yellow-bg); color: var(--yellow); }
+.sync-banner .text-button { color: inherit; padding: 2px 4px; }
+
+/* 疑似相同组（协议不同但指向同一仓库）的展开列表 */
+.dedup-suspect-list { display: flex; flex-direction: column; gap: 4px; padding: 6px 9px; border: 1px dashed var(--yellow); border-radius: var(--radius); background: var(--yellow-bg); }
+.dedup-suspect-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.dedup-suspect-row code { font-family: var(--mono); font-size: calc(11px * var(--ui-font-scale, 1)); }
+.dedup-suspect-row .sync-url { max-width: 320px; }
+.dedup-mark { font-style: normal; font-size: calc(10px * var(--ui-font-scale, 1)); padding: 1px 6px; border-radius: 3px; border: 1px solid var(--border); color: var(--text-dim); }
 
 .sync-platform { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: start; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--radius); }
 .sync-platform + .sync-platform { margin-top: 6px; }

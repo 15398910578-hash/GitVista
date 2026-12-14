@@ -19,6 +19,7 @@ import { matchPathRules } from './path-rules';
 import { MonitorService } from './monitor-service';
 import { SyncConfigStore } from './sync-config';
 import { SyncService } from './sync-service';
+import { DuplicateRemoteService } from './remote-dedup-service';
 import { clearOpLog, onOpLogEvent, opLogEntries } from './op-log';
 import { ignoreTemplates, initialize as initializeFolder, previewInit } from './init-service';
 import type { InitRequest, SyncConfig, SyncConfigPatch, SyncPlan } from '../shared/types';
@@ -72,6 +73,7 @@ let resourceTimer: NodeJS.Timeout | undefined;
 let syncStore: SyncConfigStore;
 let sync: SyncService;
 let monitor: MonitorService | undefined;
+let dedup: DuplicateRemoteService | undefined;
 let autoRefreshTimer: NodeJS.Timeout | undefined;
 let lastFocusRefresh = 0;
 app.commandLine.appendSwitch('disk-cache-size', String(32 * 1024 * 1024));
@@ -309,6 +311,10 @@ function requireSync(): SyncService {
   if (!sync) throw new Error('同步服务尚未就绪，请稍后重试。');
   return sync;
 }
+function requireDedup(): DuplicateRemoteService {
+  if (!dedup) throw new Error('同步服务尚未就绪，请稍后重试。');
+  return dedup;
+}
 /** 强制推送会用本地历史覆盖远端，属于危险操作：除了界面上的二次确认，主进程再确认一次。 */
 async function confirmForcePush(repo: string, platforms: string[]): Promise<void> {
   const confirmed = await dialog.showMessageBox(window!, {
@@ -343,7 +349,8 @@ async function updateSyncConfig(patch: SyncConfigPatch): Promise<SyncConfig> {
     // 与「打开多仓库工作区」同一套校验：普通目录，不能是磁盘根目录、.git 或符号链接。
     added = await workspaceDirectory(patch.addFolder);
   }
-  const config = await syncStore.apply({ ...(added !== undefined ? { addFolder: added } : {}), ...(patch.removeFolder !== undefined ? { removeFolder: patch.removeFolder } : {}), ...(patch.settings ? { settings: patch.settings } : {}), ...(patch.proxy ? { proxy: patch.proxy } : {}), ...(patch.rules ? { rules: patch.rules } : {}) });
+  // 转发补丁必须逐字段白名单：新增字段不写进这里不会报错，只会静默丢失（proxy / rules 都栽过）。
+  const config = await syncStore.apply({ ...(added !== undefined ? { addFolder: added } : {}), ...(patch.removeFolder !== undefined ? { removeFolder: patch.removeFolder } : {}), ...(patch.settings ? { settings: patch.settings } : {}), ...(patch.proxy ? { proxy: patch.proxy } : {}), ...(patch.rules ? { rules: patch.rules } : {}), ...(patch.duplicateRemote ? { duplicateRemote: patch.duplicateRemote } : {}) });
   if (added !== undefined || patch.removeFolder !== undefined) void requireMonitor().refresh('config').catch(() => undefined);
   return config;
 }
@@ -586,6 +593,19 @@ function installHandlers() {
     await requireSync().setRepoProxy(repo, proxy as import('../shared/types').ProxySetting | null);
     return requireSync().overview(repo);
   });
+  // ===== 重复远程合并 =====
+  handle('gv:sync:dedup:scan', () => requireDedup().scanAll());
+  handle('gv:sync:dedup:merge', async (repo, keep, drops, remember) => {
+    requireRepo(repo);
+    if (typeof keep !== 'string' || !keep.trim()) throw new Error('请选择要保留的远程名。');
+    if (!Array.isArray(drops) || !drops.length) throw new Error('请选择要移除的远程名。');
+    return requireDedup().merge(repo, keep.trim(), drops, { remember: remember === true });
+  });
+  handle('gv:sync:dedup:dismiss', (repo, host, suspectPath) => {
+    requireRepo(repo);
+    if (typeof host !== 'string' || typeof suspectPath !== 'string') throw new Error('请选择有效的仓库目录。');
+    return requireDedup().dismissSuspect(repo, host, suspectPath);
+  });
   handle('gv:sync:rules:matches', () => {
     const rules = syncStore.current.rules;
     if (!rules.length) return [];
@@ -696,6 +716,13 @@ else {
     sync = new SyncService(syncStore, app.getPath('userData'));
     await sync.load();
     sync.setSnapshotRepos(() => (monitor ? monitor.snapshot().repos.map(repo => repo.path) : []));
+    // 重复远程合并：检测与合并编排。正在同步 / 监控列表的仓库集合由这里注入，避免服务间循环依赖。
+    dedup = new DuplicateRemoteService(syncStore);
+    dedup.setDeps({
+      isRunning: repoPath => sync?.isRunning(repoPath) ?? false,
+      repos: () => (monitor ? monitor.snapshot().repos.map(repo => repo.path) : []),
+    });
+    sync.setDuplicateRemoteService(dedup);
     sync.onProgress((planId, step) => { if (window && !window.isDestroyed()) window.webContents.send('gv:sync:progress', planId, step); });
     // 配置变化（绑定、推送结果）会反映到仓库列表的标识上，通知界面重新读取。
     syncStore.on('change', config => { applySyncConfig(config); monitor?.notify(); });

@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { msgf } from '../shared/messages';
 import { PLATFORMS } from '../shared/types';
-import type { AppLanguage, ActionResult, CommitDetail, DiffResult, GitAction, GitCommit, GitFile, GitIdentity, GitIdentityUpdate, GitLogOptions, GitLogResult, GitQuery, GitRemote, GitSnapshot, GitTreeEntry, GitWorkingState, IdentityFields, Platform, PushOutcome, PushPreview, ProxySetting, RepoEntry, RepoSummary, SyncFailure, SyncPlan, SyncPreview, SyncResult, SyncStep, SyncStepKind, SyncTarget, SyncTargetRequest } from '../shared/types';
+import type { AppLanguage, ActionResult, CommitDetail, DiffResult, GitAction, GitCommit, GitFile, GitIdentity, GitIdentityUpdate, GitLogOptions, GitLogResult, GitQuery, GitRemote, GitSnapshot, GitTreeEntry, GitWorkingState, IdentityFields, Platform, PushOutcome, PushPreview, ProxySetting, RemoteProtocol, RepoEntry, RepoSummary, SyncFailure, SyncPlan, SyncPreview, SyncResult, SyncStep, SyncStepKind, SyncTarget, SyncTargetRequest } from '../shared/types';
 import { COMMIT_FORMAT, parseBranches, parseCommits, parseFileHistory, parseNameChanges, parseNumstat, parseStashes, parseStatus, parseTags, parseWorktrees } from './git-parse';
 import { normalizeGitPath } from './settings-service';
 import { recordGitRun } from './op-log';
@@ -31,7 +31,8 @@ const GLOBAL_ARGS = ['--no-pager', '--literal-pathspecs', '-c', 'color.ui=false'
 interface RunOptions { input?: string; timeout?: number; allowCodes?: number[]; maxOutput?: number; truncate?: boolean; requireUtf8?: boolean; executable?: string; credentials?: ScopedCredential[]; configArgs?: string[]; env?: NodeJS.ProcessEnv; redact?: (text: string) => string }
 interface RunResult { stdout: string; stderr: string; code: number; truncated?: boolean }
 
-function cleanError(value: string): string {
+/** 输出脱敏：地址里内嵌的账号密码替换为 ***，并去掉 ANSI 颜色码；远程列表展示等场景复用。 */
+export function cleanError(value: string): string {
   return value.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1***@').replace(/\x1b\[[0-9;]*m/g, '').trim().slice(0, 6000);
 }
 
@@ -1270,6 +1271,80 @@ export function detectPlatform(url: string): Platform | undefined {
   return host === 'github.com' ? 'github' : host === 'gitee.com' ? 'gitee' : undefined;
 }
 
+/** 把 scp 风格（user@host:path）拆出主机与路径；不是这种写法时返回 undefined。 */
+function splitScpStyle(value: string): { host: string; path: string } | undefined {
+  const at = value.indexOf('@');
+  if (at <= 0) return undefined;
+  const colon = value.indexOf(':', at + 1);
+  if (colon < at + 2) return undefined;
+  const host = value.slice(at + 1, colon);
+  if (!host || host.includes('/') || /\s/.test(host)) return undefined;
+  return { host, path: value.slice(colon + 1) };
+}
+
+/**
+ * 远程地址的传输协议（五类）：推送列表的红绿标注与重复远程「疑似相同」的判定都用它。
+ * detectPlatform 只识别平台、不区分协议，两者不能互相替代。
+ */
+export function remoteProtocol(value: string): RemoteProtocol {
+  const url = value.trim().toLowerCase();
+  if (url.startsWith('https://')) return 'https';
+  if (url.startsWith('http://')) return 'http';
+  if (url.startsWith('ssh://') || url.startsWith('git+ssh://')) return 'ssh';
+  if (url.startsWith('git://')) return 'git';
+  // scp 风格 user@host:path；其余（本地绝对路径、file:// 等）按本地处理，用中性标注。
+  if (splitScpStyle(url)) return 'ssh';
+  return 'local';
+}
+
+/**
+ * 归一化远程地址，得到重复判定用的比较键：只含「主机 + 路径」，协议、端口、用户名、凭据都不参与。
+ * 规则：末尾斜杠与 .git 后缀去掉、主机与用户名转小写、scp 风格展开为标准路径。
+ * remote -v 的输出已应用 insteadOf 重写，凭据已被脱敏为 ***@——都按最终地址比较，属预期行为。
+ */
+export function normalizeRemoteUrlKey(url: string): { protocol: RemoteProtocol; host: string; path: string; key: string } {
+  const value = url.trim();
+  const protocol = remoteProtocol(value);
+  if (protocol === 'local') {
+    // 本地路径按路径比较：Windows 下不区分大小写（与配置键 pathKey 同一规则）。
+    const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '');
+    const folded = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+    const localPath = folded.replace(/\.git$/i, '') || '/';
+    return { protocol, host: '', path: localPath, key: `local|${localPath}` };
+  }
+  let host = '', remainder = '';
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    // 标准写法交给 URL 解析：主机名自动小写，IPv6 / 端口 / userinfo 都能正确处理。
+    try {
+      const parsed = new URL(value);
+      host = parsed.hostname.toLowerCase();
+      remainder = parsed.pathname || '/';
+    } catch {
+      const scp = splitScpStyle(value);
+      if (!scp) return { protocol, host: '', path: value.toLowerCase(), key: `raw|${value.toLowerCase()}` };
+      host = scp.host.toLowerCase();
+      remainder = `/${scp.path.replace(/^\/+/, '')}`;
+    }
+  } else {
+    const scp = splitScpStyle(value);
+    if (!scp) return { protocol, host: '', path: value.toLowerCase(), key: `raw|${value.toLowerCase()}` };
+    host = scp.host.toLowerCase();
+    remainder = `/${scp.path.replace(/^\/+/, '')}`;
+  }
+  const normalizedPath = (remainder.replace(/\/+$/, '').replace(/\.git$/i, '') || '/').toLowerCase();
+  return { protocol, host, path: normalizedPath, key: `${host}|${normalizedPath}` };
+}
+
+/** 两个地址集合归一化后是否完全一致：用于合并前校验多 pushurl 远程的隐藏地址（remote -v 只显示首个）。 */
+export function sameRemoteUrlSet(left: string[], right: string[]): boolean {
+  const keysOf = (urls: string[]) => urls.map(url => normalizeRemoteUrlKey(url).key);
+  const leftKeys = keysOf(left);
+  const rightKeys = keysOf(right);
+  return leftKeys.length === rightKeys.length
+    && new Set(leftKeys).size === leftKeys.length && new Set(rightKeys).size === rightKeys.length
+    && leftKeys.every(key => rightKeys.includes(key));
+}
+
 /**
  * 仓库列表用的轻量状态：分支、领先 / 落后、各类变更数量、进行中的操作与远端。
  * 只读几条命令、不带提交历史；超时按「单仓库扫描超时」指定，超时的仓库由调用方标为异常。
@@ -1596,4 +1671,47 @@ export async function repositoryRemotes(directory: string): Promise<GitRemote[]>
   const repo = await rootOf(directory);
   await waitForMutation(repo);
   return remoteList(repo);
+}
+
+export interface RemoteMergeRequest { keep: string; drop: string }
+
+/**
+ * 重复远程合并的事务本体：以 keep 为保留名，把 drop 合并进去。
+ * 整体包在 serialized() 写入队列内——action() 每次单独加锁，拆成多次调用会让其他操作插进事务中途，
+ * 因此本函数不能拆分，也不新增 remoteRename action 类型。
+ * git remote rename 自动改写全部 branch.*.remote 与 refs/remotes/<drop>/*，不会留下悬空的跟踪关系；
+ * 随后的 fetch <keep> 由 run() 自动带上代理与已保存的令牌，并补齐远程引用。
+ */
+export async function mergeDuplicateRemotes(directory: string, request: RemoteMergeRequest): Promise<ActionResult> {
+  const repo = await rootOf(directory);
+  return serialized(repo, async () => {
+    const keep = remoteName(request.keep);
+    const drop = await knownRemote(repo, request.drop);
+    if (keep === drop) throw new Error('要保留的与要移除的是同一个远程，无需合并。');
+    // 前置校验必须用 credentialRemoteUrls（get-url --all 与 --push --all）：
+    // remote -v 只保留每个方向的首个地址，多 pushurl 远程的其余地址不可见。
+    const [keepUrls, dropUrls] = await Promise.all([
+      credentialRemoteUrls(repo, keep).catch(() => [] as string[]), // keep 可能尚不存在
+      credentialRemoteUrls(repo, drop),
+    ]);
+    if (keepUrls.length && !sameRemoteUrlSet(keepUrls, dropUrls)) throw new Error(msgf('远程 {0} 与 {1} 的地址不完全一致，已取消合并；请先到工具箱核对两个远程的全部 fetch 与 push 地址。', keep, drop));
+    let removedKeep = false;
+    try {
+      if (keepUrls.length) { await performAction(repo, { type: 'remoteRemove', remote: keep }); removedKeep = true; }
+      await run(repo, ['remote', 'rename', drop, keep]);
+      await run(repo, ['fetch', keep], { timeout: NETWORK_TIMEOUT });
+      return { output: msgf('已保留 {0}，移除 {1}。', keep, drop) };
+    } catch (error) {
+      // rename 尚未执行而 keep 已被移除时，用记录的全部地址恢复：首个建远程，其余按 push 地址补回。
+      if (removedKeep) {
+        try {
+          await performAction(repo, { type: 'remoteAdd', name: keep, url: keepUrls[0] });
+          for (const url of keepUrls.slice(1)) await run(repo, ['remote', 'set-url', '--add', '--push', keep, url]);
+        } catch (restoreError) {
+          throw new Error(msgf('合并失败（{0}）；恢复远程 {1} 时也失败，请到工具箱手动检查远程配置：{2}', (error as Error).message, keep, (restoreError as Error).message));
+        }
+      }
+      throw error;
+    }
+  });
 }

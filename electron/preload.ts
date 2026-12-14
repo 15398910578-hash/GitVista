@@ -73,6 +73,10 @@ const api: GitVistaApi = {
   unbindSyncRemote: (repo, platform) => ipcRenderer.invoke('gv:sync:unbind', repo, platform),
   runSync: plan => ipcRenderer.invoke('gv:sync:run', plan),
   retrySyncPush: (repo, platform, force) => ipcRenderer.invoke('gv:sync:retry', repo, platform, force),
+  // 重复远程合并
+  dedupScan: () => ipcRenderer.invoke('gv:sync:dedup:scan'),
+  dedupMerge: (repo, keep, drops, remember) => ipcRenderer.invoke('gv:sync:dedup:merge', repo, keep, drops, remember),
+  dedupDismiss: (repo, host, path) => ipcRenderer.invoke('gv:sync:dedup:dismiss', repo, host, path),
   onSyncProgress: listener => { const handler = (_event: Electron.IpcRendererEvent, planId: string, step: SyncStep) => listener(planId, step); ipcRenderer.on('gv:sync:progress', handler); return () => ipcRenderer.removeListener('gv:sync:progress', handler); },
 };
 contextBridge.exposeInMainWorld('gitvista', api);

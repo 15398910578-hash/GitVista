@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FolderGit2, FolderPlus, Loader2, RefreshCw, Settings2, X } from 'lucide-react';
+import { FolderGit2, FolderPlus, Loader2, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { MonitorSnapshot, MonitoredRepo, PlainFolder, RepoSummary, SyncConfig, SyncSettings } from '../../shared/types';
 import { useI18n, type Translate } from '../lib/i18n';
 import InitWizard from './InitWizard';
+import DuplicateRemotePrompt, { type DedupQueueItem } from './DuplicateRemotePrompt';
 import './monitor.css';
 
 export const PLATFORM_LABEL = { github: 'GitHub', gitee: 'Gitee' } as const;
@@ -57,6 +58,7 @@ function repoTooltip(repo: MonitoredRepo, state: RepoState, t: Translate): strin
   else lines.push(t('未配置远程'));
   if (repo.ruleSource) lines.push(t('按规则 {0} 自动绑定', repo.ruleSource));
   if (repo.submodule) lines.push(t('子模块仓库：随父仓库管理，不参与一键同步。'));
+  if (repo.pendingDedup) lines.push(t('存在指向同一地址的多个远程，待处理：打开一键同步或在设置里检查。'));
   if (repo.pendingPush.length) lines.push(t('{0} 上次推送失败，待重试', repo.pendingPush.map(platform => PLATFORM_LABEL[platform]).join('、')));
   return lines.join('\n');
 }
@@ -79,6 +81,10 @@ export default function MonitorSection({ compact, current, onOpen }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<Partial<Record<keyof SyncSettings, string>>>({});
+  // 重复远程：「立即检查」产出的逐个弹窗队列（按仓库路径排序，跨仓库逐个处理）。
+  const [dedupQueue, setDedupQueue] = useState<DedupQueueItem[]>([]);
+  const [dedupResolved, setDedupResolved] = useState(0);
+  const [dedupSummary, setDedupSummary] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -124,6 +130,50 @@ export default function MonitorSection({ compact, current, onOpen }: Props) {
     setDrafts(current => { const next = { ...current }; delete next[key]; return next; });
     if (!config || !Number.isInteger(value) || value < minimum || value > maximum || value === config.settings[key]) return;
     void save({ [key]: value } as Partial<SyncSettings>);
+  };
+
+  // ===== 重复远程：立即检查、逐个弹窗、管理已记住的决定 =====
+  const dedupPatch = (patch: NonNullable<Parameters<typeof window.gitvista.updateSyncConfig>[0]['duplicateRemote']>) => void run(async () => {
+    setConfig(await window.gitvista.updateSyncConfig({ duplicateRemote: patch }));
+  });
+  const checkDuplicates = () => void run(async () => {
+    const results = await window.gitvista.dedupScan();
+    // scanAll 按仓库路径排序：批量弹窗的顺序确定。
+    const items = results.flatMap(entry => (entry.report?.prompt || []).map(group => ({ repo: entry.repo, group })));
+    setDedupQueue(items);
+    setDedupResolved(0);
+    const counts = results.reduce((total, entry) => total + (entry.report ? entry.report.prompt.length + entry.report.auto.length : 0), 0);
+    const failed = results.filter(entry => entry.error).length;
+    setDedupSummary(counts
+      ? t('{0} 个仓库存在待处理的重复远程', new Set(items.map(item => item.repo)).size)
+      : t('检查完成：没有发现指向同一地址的多个远程') + (failed ? ` · ${t('{0} 个仓库读取失败', failed)}` : ''));
+  });
+  const dedupMerge = async (item: DedupQueueItem, keep: string, remember: boolean) => {
+    const drops = item.group.members.map(member => member.name).filter(name => name !== keep);
+    await window.gitvista.dedupMerge(item.repo, keep, drops, remember);
+    setDedupQueue(current => current.filter(entry => entry !== item));
+    setDedupResolved(value => value + 1);
+    await window.gitvista.monitorRefresh();
+  };
+  const dedupDismiss = async (item: DedupQueueItem) => {
+    await window.gitvista.dedupDismiss(item.repo, item.group.host, item.group.path);
+    setDedupQueue(current => current.filter(entry => entry !== item));
+    setDedupResolved(value => value + 1);
+  };
+  const dedupCancel = () => {
+    setDedupQueue(current => current.slice(1));
+    setDedupResolved(value => value + 1);
+  };
+  const dedupMergeAll = async () => {
+    const targets = dedupQueue.filter(entry => !entry.group.suspect && entry.group.members.some(member => member.conventional));
+    for (const item of targets) {
+      const keep = item.group.members.find(member => member.conventional)!.name;
+      const drops = item.group.members.map(member => member.name).filter(name => name !== keep);
+      await window.gitvista.dedupMerge(item.repo, keep, drops, false);
+    }
+    setDedupQueue(current => current.filter(entry => !targets.includes(entry)));
+    setDedupResolved(value => value + targets.length);
+    await window.gitvista.monitorRefresh();
   };
 
   const repos = snapshot?.repos || [];
@@ -203,9 +253,41 @@ export default function MonitorSection({ compact, current, onOpen }: Props) {
       <label className="monitor-setting"><input type="checkbox" checked={config.settings.scanUntracked} disabled={busy} onChange={event => save({ scanUntracked: event.target.checked })} />{t('检测未跟踪文件（大仓库会更慢）')}</label>
       <label className="monitor-setting"><input type="checkbox" checked={config.settings.watchGitDir} disabled={busy} onChange={event => save({ watchGitDir: event.target.checked })} />{t('监听 .git 变化，自动刷新对应仓库')}</label>
       <p className="monitor-hint">{t('默认手动刷新，窗口重新获得焦点时也会刷新；自动刷新默认关闭，以免大仓库持续占用资源。')}</p>
+      <div className="monitor-setting dedup-policy">
+        <span>{t('重复远程')}</span>
+        <select aria-label={t('重复远程策略')} value={config.settings.duplicateRemotePolicy} disabled={busy} onChange={event => save({ duplicateRemotePolicy: event.target.value as SyncSettings['duplicateRemotePolicy'] })}>
+          <option value="ask">{t('发现时逐个询问（默认）')}</option>
+          <option value="keep-conventional">{t('自动保留约定名 github / gitee')}</option>
+          <option value="skip">{t('只标记，不处理，不弹窗')}</option>
+        </select>
+      </div>
+      <p className="monitor-hint">{t('同一地址存在多个远程名时，合并成一个，避免推送目标不明确。协议不同的组永远不会自动合并。')}</p>
+      <div className="monitor-setting">
+        <button type="button" className="secondary-button" disabled={busy} onClick={checkDuplicates}>{busy ? <Loader2 size={13} className="spin" /> : <Search size={13} />}{t('立即检查重复远程')}</button>
+        {dedupSummary && <span className="monitor-hint">{dedupSummary}</span>}
+      </div>
+      {(Object.keys(config.duplicateRemoteDecisions).length > 0 || config.dismissedSuspectGroups.length > 0 || config.duplicateRemoteDisabledRepos.length > 0) && <details className="monitor-legend">
+        <summary>{t('已记住的重复远程处理')}</summary>
+        <ul>
+          {Object.entries(config.duplicateRemoteDecisions).map(([decisionKey, decision]) => <li key={decisionKey}>
+            <span title={decisionKey}>{decisionKey.split('|').slice(1).join(' ')}</span> → {t('保留 {0}', decision.keep)}
+            <button type="button" className="text-button" disabled={busy} onClick={() => dedupPatch({ removeDecision: decisionKey })}>{t('删除')}</button>
+          </li>)}
+          {config.dismissedSuspectGroups.map(entry => <li key={`${entry.repoPath}|${entry.host}|${entry.path}`}>
+            {entry.repoPath.split(/[\\/]/).pop()} · {entry.host}{entry.path} · {t('暂不合并')}
+            <button type="button" className="text-button" disabled={busy} onClick={() => dedupPatch({ recheckSuspect: { repoPath: entry.repoPath, host: entry.host, path: entry.path } })}>{t('重新检查')}</button>
+          </li>)}
+          {config.duplicateRemoteDisabledRepos.map(repoPath => <li key={repoPath}>
+            {repoPath} · {t('已关闭检查')}
+            <button type="button" className="text-button" disabled={busy} onClick={() => dedupPatch({ enableRepo: repoPath })}>{t('恢复检查')}</button>
+          </li>)}
+        </ul>
+      </details>}
     </div>}
 
     {initTarget && <InitWizard folder={initTarget} onClose={() => setInitTarget(undefined)} onDone={entry => { setInitTarget(undefined); onOpen(entry.path); }} />}
+
+    {dedupQueue.length > 0 && <DuplicateRemotePrompt queue={dedupQueue} resolved={dedupResolved} busy={busy} onMerge={dedupMerge} onDismiss={dedupDismiss} onCancel={dedupCancel} onMergeAllConventional={dedupMergeAll} />}
   </section>;
 }
 
@@ -219,6 +301,7 @@ function RepoRow({ repo, scanUntracked, active, busy, compact, onOpen }: { repo:
     {!compact && summary && <span className="monitor-repo-branch">{summary.branch}</span>}
     <span className="monitor-repo-markers">
       {repo.submodule && <em className="monitor-submodule">{t('子模块')}</em>}
+      {repo.pendingDedup && <em className="monitor-submodule monitor-dedup" title={t('存在指向同一地址的多个远程，待处理')}>{t('重复远程')}</em>}
       {summary?.platforms.map(platform => <em key={platform} className={`monitor-platform ${platform}`}>{PLATFORM_LABEL[platform]}</em>)}
       {summary && (summary.ahead > 0 || summary.behind > 0) && <span className="monitor-sync-count" title={t('领先 / 落后远端')}>↑ {summary.ahead} <span>↓ {summary.behind}</span></span>}
       {summary && !summary.remotes.length && <i className="monitor-marker" title={t('未配置远程')}>⚫</i>}

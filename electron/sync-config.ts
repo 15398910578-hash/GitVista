@@ -9,11 +9,12 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isValidRulePattern } from './path-rules';
 import { PLATFORMS } from '../shared/types';
-import type { Platform, ProxySetting, PushStateEntry, SyncConfig, SyncConfigPatch, SyncSettings } from '../shared/types';
+import type { DismissedSuspectGroup, DuplicateRemoteDecision, DuplicateRemotePolicy, Platform, ProxySetting, PushStateEntry, SyncConfig, SyncConfigPatch, SyncSettings } from '../shared/types';
 
 export const MAX_WATCH_FOLDERS = 50;
 export const DEFAULT_PROXY: ProxySetting = { type: 'http', host: '127.0.0.1', port: 7890, enabled: false };
-export const DEFAULT_SYNC_SETTINGS: SyncSettings = { autoRefresh: false, autoRefreshMinutes: 5, repoTimeoutSeconds: 10, scanUntracked: false, watchGitDir: true };
+export const DEFAULT_SYNC_SETTINGS: SyncSettings = { autoRefresh: false, autoRefreshMinutes: 5, repoTimeoutSeconds: 10, scanUntracked: false, watchGitDir: true, duplicateRemotePolicy: 'ask' };
+const DUPLICATE_REMOTE_POLICIES: DuplicateRemotePolicy[] = ['ask', 'keep-conventional', 'skip'];
 
 /** 统一成正斜杠；Windows 下盘符大写。 */
 export function normalizePath(value: string): string {
@@ -49,7 +50,7 @@ export function normalizeProxySetting(value: unknown): ProxySetting {
 }
 
 export function emptySyncConfig(): SyncConfig {
-  return { configVersion: 1, watchFolders: [], rules: [], proxy: { github: { ...DEFAULT_PROXY } }, pushState: {}, repos: {}, usernames: {}, settings: { ...DEFAULT_SYNC_SETTINGS } };
+  return { configVersion: 1, watchFolders: [], rules: [], proxy: { github: { ...DEFAULT_PROXY } }, pushState: {}, repos: {}, usernames: {}, settings: { ...DEFAULT_SYNC_SETTINGS }, duplicateRemoteDecisions: {}, dismissedSuspectGroups: [], duplicateRemoteDisabledRepos: [], duplicateRemotePendingRepos: [] };
 }
 
 /** 从磁盘读回的或渲染进程提交的内容一律视为不可信，逐字段校验后再使用。 */
@@ -112,6 +113,38 @@ export function normalizeSyncConfig(value: unknown): SyncConfig {
       if (typeof value === 'string' && value && value.length <= 128) config.usernames[platform] = value;
     }
   }
+  // ===== 重复远程合并：记住的决定、已知悉的疑似相同组、关闭检查与待处理仓库 =====
+  if (isRecord(source.duplicateRemoteDecisions)) {
+    for (const [decisionKey, decision] of Object.entries(source.duplicateRemoteDecisions)) {
+      if (!isRecord(decision) || Object.keys(config.duplicateRemoteDecisions).length >= 2000) continue;
+      // 键形如 `${仓库路径}|${归一化地址}`，两段都必须存在；仓库段必须是绝对路径。
+      const separator = decisionKey.indexOf('|');
+      if (separator <= 0) continue;
+      if (!path.isAbsolute(decisionKey.slice(0, separator))) continue;
+      const keep = typeof decision.keep === 'string' && decision.keep ? decision.keep : '';
+      const remove = Array.isArray(decision.remove) ? decision.remove.filter((name): name is string => typeof name === 'string' && !!name && name.length <= 128).slice(0, 10) : [];
+      if (keep && remove.length && remove.every(name => name !== keep)) config.duplicateRemoteDecisions[decisionKey] = { keep, remove };
+    }
+  }
+  if (Array.isArray(source.dismissedSuspectGroups)) {
+    for (const item of source.dismissedSuspectGroups) {
+      if (!isRecord(item) || typeof item.repoPath !== 'string' || !path.isAbsolute(item.repoPath) || typeof item.host !== 'string' || !item.host || typeof item.path !== 'string') continue;
+      if (config.dismissedSuspectGroups.length >= 1000) break;
+      const entry: DismissedSuspectGroup = { repoPath: normalizePath(item.repoPath), host: item.host.slice(0, 255), path: item.path.slice(0, 2048), dismissedAt: typeof item.dismissedAt === 'number' && Number.isFinite(item.dismissedAt) && item.dismissedAt > 0 ? item.dismissedAt : Date.now() };
+      if (!config.dismissedSuspectGroups.some(existing => pathKey(existing.repoPath) === pathKey(entry.repoPath) && existing.host === entry.host && existing.path === entry.path)) config.dismissedSuspectGroups.push(entry);
+    }
+  }
+  for (const field of ['duplicateRemoteDisabledRepos', 'duplicateRemotePendingRepos'] as const) {
+    if (!Array.isArray(source[field])) continue;
+    const seen = new Set<string>();
+    for (const item of source[field]) {
+      if (typeof item !== 'string' || !path.isAbsolute(item) || seen.size >= 2000) continue;
+      const key = pathKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      config[field].push(normalizePath(item));
+    }
+  }
   if (isRecord(source.settings)) {
     const settings = source.settings;
     config.settings = {
@@ -120,6 +153,7 @@ export function normalizeSyncConfig(value: unknown): SyncConfig {
       repoTimeoutSeconds: integer(settings.repoTimeoutSeconds, DEFAULT_SYNC_SETTINGS.repoTimeoutSeconds, 3, 120),
       scanUntracked: settings.scanUntracked === true,
       watchGitDir: settings.watchGitDir !== false,
+      duplicateRemotePolicy: DUPLICATE_REMOTE_POLICIES.includes(settings.duplicateRemotePolicy as DuplicateRemotePolicy) ? settings.duplicateRemotePolicy as DuplicateRemotePolicy : DEFAULT_SYNC_SETTINGS.duplicateRemotePolicy,
     };
   }
   return config;
@@ -135,6 +169,7 @@ export function normalizeSyncSettings(value: unknown): Partial<SyncSettings> {
   if (value.repoTimeoutSeconds !== undefined) patch.repoTimeoutSeconds = merged.repoTimeoutSeconds;
   if (typeof value.scanUntracked === 'boolean') patch.scanUntracked = merged.scanUntracked;
   if (typeof value.watchGitDir === 'boolean') patch.watchGitDir = merged.watchGitDir;
+  if (value.duplicateRemotePolicy !== undefined) patch.duplicateRemotePolicy = merged.duplicateRemotePolicy;
   return patch;
 }
 
@@ -188,6 +223,28 @@ export class SyncConfigStore extends EventEmitter {
         if (!path.isAbsolute(patch.repoProxy.repo)) throw new Error('请选择有效的仓库目录。');
         if (patch.repoProxy.proxy === null) { const current = draft.repos[repoKeyValue]; if (current) delete current.proxy; }
         else draft.repos[repoKeyValue] = { ...(draft.repos[repoKeyValue] || { platforms: [] }), proxy: normalizeProxySetting(patch.repoProxy.proxy) };
+      }
+      if (patch.duplicateRemote) {
+        const change = patch.duplicateRemote;
+        if (change.policy !== undefined) {
+          if (!DUPLICATE_REMOTE_POLICIES.includes(change.policy)) throw new Error('重复远程策略不正确。');
+          draft.settings.duplicateRemotePolicy = change.policy;
+        }
+        if (change.removeDecision !== undefined) delete draft.duplicateRemoteDecisions[change.removeDecision];
+        if (change.recheckSuspect) {
+          const { repoPath, host, path: suspectPath } = change.recheckSuspect;
+          if (typeof repoPath !== 'string' || !path.isAbsolute(repoPath) || typeof host !== 'string' || !host || typeof suspectPath !== 'string') throw new Error('请选择有效的仓库目录。');
+          draft.dismissedSuspectGroups = draft.dismissedSuspectGroups.filter(item => !(pathKey(item.repoPath) === pathKey(repoPath) && item.host === host && item.path === suspectPath));
+        }
+        if (change.disableRepo !== undefined) {
+          if (typeof change.disableRepo !== 'string' || !path.isAbsolute(change.disableRepo)) throw new Error('请选择有效的仓库目录。');
+          const repoKeyValue = pathKey(change.disableRepo);
+          if (!draft.duplicateRemoteDisabledRepos.some(item => pathKey(item) === repoKeyValue)) draft.duplicateRemoteDisabledRepos.push(normalizePath(change.disableRepo));
+        }
+        if (change.enableRepo !== undefined) {
+          if (typeof change.enableRepo !== 'string' || !path.isAbsolute(change.enableRepo)) throw new Error('请选择有效的仓库目录。');
+          draft.duplicateRemoteDisabledRepos = draft.duplicateRemoteDisabledRepos.filter(item => pathKey(item) !== pathKey(change.enableRepo!));
+        }
       }
     }).then(value => value.config);
   }

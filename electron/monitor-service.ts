@@ -59,7 +59,7 @@ export class MonitorService extends EventEmitter {
   snapshot(): MonitorSnapshot {
     const config = this.config();
     const order = new Map(config.watchFolders.map((folder, index) => [pathKey(folder), index] as const));
-    const repos = [...this.repos.values()].map(repo => ({ ...repo, pendingPush: pendingPlatforms(config, repo.path) }));
+    const repos = [...this.repos.values()].map(repo => ({ ...repo, pendingPush: pendingPlatforms(config, repo.path), pendingDedup: config.duplicateRemotePendingRepos.some(item => pathKey(item) === pathKey(repo.path)) || undefined }));
     repos.sort((left, right) => (order.get(pathKey(left.folder)) ?? 0) - (order.get(pathKey(right.folder)) ?? 0) || left.relative.localeCompare(right.relative, 'zh-Hans-CN', { numeric: true }));
     return {
       folders: this.folders.map(folder => ({ ...folder })), repos, plain: this.plain.map(folder => ({ ...folder })),

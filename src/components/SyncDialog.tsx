@@ -3,7 +3,9 @@ import { AlertTriangle, Check, Globe, KeyRound, Link2, Loader2, Minus, RefreshCw
 import type { GitFile, Platform, ProxySetting, PushStateEntry, RemoteBinding, SyncOverview, SyncPlan, SyncStep, SyncTarget } from '../../shared/types';
 import { useI18n, type Translate } from '../lib/i18n';
 import { fileStatusClass } from '../lib/file-presentation';
+import { PROTOCOL_LABEL, protocolChipClass } from '../lib/protocol';
 import { PLATFORM_LABEL } from './MonitorSection';
+import DuplicateRemotePrompt, { type DedupQueueItem } from './DuplicateRemotePrompt';
 import './sync.css';
 
 const ORDER: Platform[] = ['github', 'gitee'];
@@ -11,6 +13,7 @@ const text = (cause: unknown) => cause instanceof Error ? cause.message : String
 const basename = (value: string) => value.split(/[\\/]/).pop() || value;
 const shortUrl = (url: string) => url.replace(/^[a-z+]+:\/\//i, '').replace(/^(?:[^@/]+@)/, '');
 const statusLetter = (file: GitFile) => (file.conflict ? 'U' : file.index === '?' ? 'A' : (file.index !== ' ' ? file.index : file.worktree).trim() || 'M');
+const dedupGroupKey = (group: { host: string; path: string }) => `${group.host}|${group.path}`;
 
 /** 某个平台这次推送的处境，用来决定提示文字与颜色。 */
 function targetState(target: SyncTarget, t: Translate): { label: string; tone: string } {
@@ -36,8 +39,13 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
   const [message, setMessage] = useState('');
   const [pull, setPull] = useState(true);
   // busy 是稳定的状态键，不拿翻译后的文字做比较。
-  const [busy, setBusy] = useState<'' | 'bind' | 'create' | 'fetch' | 'proxy' | 'run' | 'retry' | 'unbind'>('');
+  const [busy, setBusy] = useState<'' | 'bind' | 'create' | 'dedup' | 'fetch' | 'proxy' | 'run' | 'retry' | 'unbind'>('');
   const [binding, setBinding] = useState<Platform>();
+  // 重复远程：询问队列逐个弹窗；用户取消过的组在本窗口生命周期内不再弹（仓库保持「待处理」）。
+  const [dedupQueue, setDedupQueue] = useState<DedupQueueItem[]>([]);
+  const [dedupResolved, setDedupResolved] = useState(0);
+  const [showSuspects, setShowSuspects] = useState(false);
+  const cancelledDedup = useRef(new Set<string>());
   // 自动创建远程仓库：表单针对哪个平台，以及名称/私有/描述
   const [createForm, setCreateForm] = useState<Platform>();
   const [createName, setCreateName] = useState('');
@@ -57,6 +65,8 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
     const value = await window.gitvista.syncOverview(repo);
     if (!mounted.current) return value;
     setOverview(value);
+    // 重复远程的询问队列：取消过的组不再弹；合并 / 暂不合并过的组由主进程的检测结果自然排除。
+    setDedupQueue((value.duplicates?.prompt || []).filter(group => !cancelledDedup.current.has(dedupGroupKey(group))).map(group => ({ repo, group })));
     // 没有历史选择时默认全选已绑定的平台；有历史选择则按上次的勾选来。
     let saved: string[] = [];
     try { const list = JSON.parse(localStorage.getItem(`gitvista.syncTargets.${repo}`) || '[]'); if (Array.isArray(list)) saved = list.filter(item => typeof item === 'string'); } catch { /* 忽略损坏的历史记录 */ }
@@ -194,6 +204,51 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
     finally { end(); }
   };
 
+  // ===== 重复远程合并 =====
+  const dedupMerge = async (queueItem: DedupQueueItem, keep: string, remember: boolean) => {
+    begin('dedup', t('正在合并重复远程…'));
+    try {
+      const drops = queueItem.group.members.map(member => member.name).filter(name => name !== keep);
+      await window.gitvista.dedupMerge(repo, keep, drops, remember);
+      setDedupResolved(current => current + 1);
+      if (mounted.current) { await load(); onSynced(); setNotice(t('已保留 {0}，移除 {1}。', keep, drops.join('、'))); }
+    } catch (cause) { if (mounted.current) { setError(text(cause)); await load().catch(() => undefined); } }
+    finally { end(); }
+  };
+  const dedupDismiss = async (queueItem: DedupQueueItem) => {
+    begin('dedup', t('记录暂不合并…'));
+    try {
+      await window.gitvista.dedupDismiss(repo, queueItem.group.host, queueItem.group.path);
+      setDedupResolved(current => current + 1);
+      if (mounted.current) await load();
+    } catch (cause) { if (mounted.current) setError(text(cause)); }
+    finally { end(); }
+  };
+  /** 取消只影响当前这一个：不做任何改动，仓库保持「待处理」，队列里的其余组照常弹。 */
+  const dedupCancel = () => {
+    const current = dedupQueue[0];
+    if (current) cancelledDedup.current.add(dedupGroupKey(current.group));
+    setDedupQueue(currentQueue => currentQueue.slice(1));
+    setDedupResolved(value => value + 1);
+  };
+  /** 本次全部保留约定名：一次性处理后续所有可自动处理的组（疑似相同组绝不自动合并）。 */
+  const dedupMergeAll = async () => {
+    begin('dedup', t('批量保留约定名…'));
+    let merged = 0;
+    try {
+      const targets = dedupQueue.filter(entry => !entry.group.suspect && entry.group.members.some(member => member.conventional));
+      for (const entry of targets) {
+        const keep = entry.group.members.find(member => member.conventional)!.name;
+        const drops = entry.group.members.map(member => member.name).filter(name => name !== keep);
+        await window.gitvista.dedupMerge(repo, keep, drops, false);
+        merged++;
+      }
+      setDedupResolved(value => value + merged);
+      if (mounted.current) { await load(); onSynced(); if (merged) setNotice(t('已按约定名合并 {0} 组重复远程。', merged)); }
+    } catch (cause) { if (mounted.current) { setError(text(cause)); await load().catch(() => undefined); } }
+    finally { end(); }
+  };
+
   const preview = overview?.preview;
   const targets = preview ? ORDER.map(platform => preview.targets.find(target => target.platform === platform)).filter((target): target is SyncTarget => !!target) : [];
   const files = preview?.files || [];
@@ -220,6 +275,19 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
 
           <section className="sync-section">
             <h3>{t('推送到哪些平台')}</h3>
+            {!!overview?.duplicates?.suspects.length && <div className="sync-banner warn">
+              <AlertTriangle size={14} />
+              <span>{t('存在指向同一仓库但协议不同的远程')}</span>
+              <button type="button" className="text-button" disabled={!!busy} onClick={() => setShowSuspects(value => !value)}>{showSuspects ? t('收起') : t('点击查看')}</button>
+            </div>}
+            {showSuspects && overview?.duplicates?.suspects.map(group => <div key={`${group.host}|${group.path}`} className="dedup-suspect-list">
+              {group.members.map(member => <div key={member.name} className="dedup-suspect-row">
+                <code>{member.name}</code>
+                <span className="sync-url" title={member.url}>{shortUrl(member.url)}</span>
+                <span className={protocolChipClass(member.protocol)}>{PROTOCOL_LABEL[member.protocol]}</span>
+                {group.dismissed && <em className="dedup-mark">{t('暂不合并')}</em>}
+              </div>)}
+            </div>)}
             {targets.map(target => {
               const failure: PushStateEntry | undefined = overview?.failures[target.platform];
               const state = target.bound ? targetState(target, t) : { label: t('未绑定'), tone: '' };
@@ -230,6 +298,7 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
                 <div className="sync-platform-main">
                   {target.bound ? <>
                     <span className="sync-url" title={target.url}>{shortUrl(target.url)}</span>
+                    {target.protocol && <span className={protocolChipClass(target.protocol)} title={t('红 = SSH，绿 = HTTPS / HTTP；这是传输协议标注，不代表异常。')}>{PROTOCOL_LABEL[target.protocol]}</span>}
                     <label className="sync-branch"><span>{t('目标分支')}</span><input value={branches[target.platform] ?? target.branch} spellCheck={false} disabled={!!busy} onChange={event => setBranches(current => ({ ...current, [target.platform]: event.target.value }))} /></label>
                     <span className={`sync-state ${state.tone}`}>{state.label}</span>
                     {failure && <span className="sync-note warn" title={failure.error}><AlertTriangle size={13} />{t('上次推送失败：{0}', failure.error)}</span>}
@@ -252,6 +321,7 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
               </div>;
             })}
             <p className="sync-help">{t('远端情况取自上次获取的结果。')}<button type="button" className="text-button" disabled={!!busy} onClick={() => void fetchLatest()}>{busy === 'fetch' ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}{t('获取最新')}</button></p>
+            <p className="sync-help">{t('远程地址旁的红绿标注是传输协议（红 = SSH，绿 = HTTPS / HTTP），不是异常状态；git:// 与本地路径显示为灰色。')}</p>
           </section>
 
           <section className="sync-section">
@@ -320,6 +390,7 @@ export default function SyncDialog({ repo, onClose, onBusy, onSynced, onOpenSett
           <button type="button" className="primary-button" disabled={!canRun} onClick={() => void run()}>{busy === 'run' ? <Loader2 size={15} className="spin" /> : <Zap size={15} />}{steps.length ? t('再同步一次') : t('开始同步')}</button>
         </footer>
       </>}
+      {dedupQueue.length > 0 && <DuplicateRemotePrompt queue={dedupQueue} resolved={dedupResolved} busy={!!busy} onMerge={dedupMerge} onDismiss={dedupDismiss} onCancel={dedupCancel} onMergeAllConventional={dedupMergeAll} />}
     </section>
   </div>;
 }

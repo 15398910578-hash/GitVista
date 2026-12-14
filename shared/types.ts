@@ -130,6 +130,13 @@ export interface GitVistaApi {
   runSync(plan: SyncPlan): Promise<SyncResult>;
   retrySyncPush(repo: string, platform: Platform, force: boolean): Promise<PushOutcome>;
   onSyncProgress(listener: (planId: string, step: SyncStep) => void): () => void;
+  // 重复远程合并
+  /** 扫描全部监控仓库（按路径排序），返回每个仓库的检测报告；读不出的仓库带 error。 */
+  dedupScan(): Promise<{ repo: string; error?: string; report?: RepoDuplicateReport }[]>;
+  /** 合并重复远程：保留 keep，移除 drops；remember 为真时记住决定。返回合并后的最新检测报告。 */
+  dedupMerge(repo: string, keep: string, drops: string[], remember?: boolean): Promise<RepoDuplicateReport | undefined>;
+  /** 「暂不合并」：把疑似相同组写入已知悉列表，后续不再询问（推送列表标注持续显示）。 */
+  dedupDismiss(repo: string, host: string, path: string): Promise<void>;
 }
 declare global { interface Window { gitvista: GitVistaApi; gitvistaMini: MiniBarApi } }
 
@@ -155,7 +162,7 @@ export interface PathRule { pathPattern: string; platforms: Platform[] }
 export interface ProxySetting { type: 'http' | 'socks5'; host: string; port: number; enabled: boolean }
 /** 单个仓库的平台绑定；manual 表示手动指定，优先于路径规则。 */
 export interface RepoBinding { platforms: Platform[]; manual?: boolean; branches?: Partial<Record<Platform, string>>; /** 用户明确解除绑定的平台，即使存在同名远程也不再自动识别。 */ disabled?: Platform[]; /** 此仓库单独的 GitHub 代理；存在即覆盖全局（enabled=false 表示此仓库强制直连）。 */ proxy?: ProxySetting }
-export interface SyncSettings { autoRefresh: boolean; autoRefreshMinutes: number; repoTimeoutSeconds: number; scanUntracked: boolean; watchGitDir: boolean }
+export interface SyncSettings { autoRefresh: boolean; autoRefreshMinutes: number; repoTimeoutSeconds: number; scanUntracked: boolean; watchGitDir: boolean; /** 发现重复远程时的处理策略：每次询问 / 自动保留约定名 / 只标记不处理。 */ duplicateRemotePolicy: DuplicateRemotePolicy }
 /** 保存在 sync-config.json 中的工具配置；路径统一使用正斜杠。令牌本身不在这里，见凭证存储。 */
 export interface SyncConfig {
   configVersion: 1;
@@ -168,6 +175,50 @@ export interface SyncConfig {
   /** 各平台令牌对应的用户名；令牌本身保存在系统钥匙串或加密文件中。 */
   usernames: Partial<Record<Platform, string>>;
   settings: SyncSettings;
+  /** 键为 `${仓库路径键}|${归一化地址}`；记住的合并决定自动套用，不再询问。 */
+  duplicateRemoteDecisions: Record<string, DuplicateRemoteDecision>;
+  /** 已知悉（暂不合并）的疑似相同组；推送列表标注持续显示，可在设置中重新检查。 */
+  dismissedSuspectGroups: DismissedSuspectGroup[];
+  /** 关闭了重复远程检查的仓库路径。 */
+  duplicateRemoteDisabledRepos: string[];
+  /** 检测到未处理重复远程的仓库路径；合并完成后移除，监控列表据此显示「待处理」。 */
+  duplicateRemotePendingRepos: string[];
+}
+
+// ===== 重复远程合并（Duplicate Remote Merge） =====
+export type RemoteProtocol = 'https' | 'http' | 'ssh' | 'git' | 'local';
+export type DuplicateRemotePolicy = 'ask' | 'keep-conventional' | 'skip';
+/** 一次记住的合并决定：保留 keep，移除 remove 里的全部远程名。 */
+export interface DuplicateRemoteDecision { keep: string; remove: string[] }
+/** 已知悉、不再提示的疑似相同组（协议不同但主机与路径相同）。 */
+export interface DismissedSuspectGroup { repoPath: string; host: string; path: string; dismissedAt: number }
+export interface DuplicateRemoteMember { name: string; url: string; protocol: RemoteProtocol; platform?: Platform; /** 是否为约定名（github / gitee）。 */ conventional: boolean }
+/** 归一化后地址相同的一组远程名。协议不同（suspect）时任何策略下都不会自动合并。 */
+export interface DuplicateRemoteGroup {
+  repoPath: string; host: string; path: string;
+  members: DuplicateRemoteMember[];
+  suspect: boolean;
+  /** 该疑似相同组已被用户「暂不合并」。 */
+  dismissed?: boolean;
+  /** 用户记住的合并决定；存在时自动套用，不再询问。 */
+  remembered?: DuplicateRemoteDecision;
+  /** 当前分支上游指向的远程名；无上游时为空。 */
+  upstreamRemote: string;
+  currentBranch: string;
+}
+/** 一个仓库的重复远程检测报告：prompt 需要逐个询问，auto 可自动套用，suspects 用于推送列表标注。 */
+export interface RepoDuplicateReport { prompt: DuplicateRemoteGroup[]; auto: DuplicateRemoteGroup[]; suspects: DuplicateRemoteGroup[] }
+/** 设置面板对重复远程配置的局部修改；字段见 normalizeSyncConfig。 */
+export interface DuplicateRemotePatch {
+  policy?: DuplicateRemotePolicy;
+  /** 删除一条记住的合并决定（键为 `${仓库路径键}|${归一化地址}`）。 */
+  removeDecision?: string;
+  /** 重新检查一条已知悉的疑似相同组（从已知悉列表移除）。 */
+  recheckSuspect?: { repoPath: string; host: string; path: string };
+  /** 关闭某仓库的重复远程检查。 */
+  disableRepo?: string;
+  /** 恢复某仓库的重复远程检查。 */
+  enableRepo?: string;
 }
 
 // ===== 令牌与双平台同步 =====
@@ -178,7 +229,7 @@ export type SyncErrorKind = 'auth' | 'network' | 'rejected' | 'large-file' | 'ho
 export interface SyncFailure { kind: SyncErrorKind; message: string; hint: string; detail: string }
 export interface SyncTargetRequest { platform: Platform; branch?: string }
 /** 某个平台上将要推送的目标：远程名按约定就是平台名。 */
-export interface SyncTarget { platform: Platform; remote: string; bound: boolean; url: string; branch: string; ahead: number | null; behind: number | null; firstPush: boolean; /** 尚未绑定远程，但路径映射规则建议绑定该平台。 */ ruleSuggested?: boolean; rule?: string }
+export interface SyncTarget { platform: Platform; remote: string; bound: boolean; url: string; branch: string; ahead: number | null; behind: number | null; firstPush: boolean; /** 尚未绑定远程，但路径映射规则建议绑定该平台。 */ ruleSuggested?: boolean; rule?: string; /** 远程地址的传输协议，推送列表中用于红绿标注（颜色不单独承载信息）。 */ protocol?: RemoteProtocol }
 export interface SyncPreview {
   repo: string; branch: string; head: string; hasHead: boolean;
   /** 进行中的 Git 操作；非空时不允许同步。 */
@@ -188,7 +239,7 @@ export interface SyncPreview {
   indexTree: string; fingerprint: string;
   targets: SyncTarget[]; remotes: GitRemote[];
 }
-export interface SyncOverview { preview: SyncPreview; failures: Partial<Record<Platform, PushStateEntry>>; tokens: SyncTokensStatus; proxyEnabled: boolean; /** 此仓库单独的代理覆盖；null 表示跟随全局。 */ repoProxy: ProxySetting | null }
+export interface SyncOverview { preview: SyncPreview; failures: Partial<Record<Platform, PushStateEntry>>; tokens: SyncTokensStatus; proxyEnabled: boolean; /** 此仓库单独的代理覆盖；null 表示跟随全局。 */ repoProxy: ProxySetting | null; /** 重复远程检测报告；仓库被排除（bare / 子模块 / 操作进行中 / 正在同步 / 已关闭检查 / 读取失败）时为空。 */ duplicates?: RepoDuplicateReport }
 export interface SyncPlanTarget { platform: Platform; remote: string; branch: string; force: boolean }
 export interface SyncPlan {
   id: string; repo: string; expectedHead: string; expectedIndexTree: string; expectedFingerprint: string;
@@ -213,7 +264,7 @@ export interface RepoSummary {
   /** 子模块仓库：随父仓库管理，不参与一键同步。 */
   submodule: boolean;
 }
-export interface MonitoredRepo { path: string; name: string; folder: string; relative: string; summary?: RepoSummary; error?: string; updatedAt: string; pendingPush: Platform[]; /** 命中的路径映射规则（仅未手动绑定的仓库）。 */ ruleSource?: string; submodule?: boolean }
+export interface MonitoredRepo { path: string; name: string; folder: string; relative: string; summary?: RepoSummary; error?: string; updatedAt: string; pendingPush: Platform[]; /** 命中的路径映射规则（仅未手动绑定的仓库）。 */ ruleSource?: string; submodule?: boolean; /** 存在未处理的重复远程，待处理（关闭应用后仍保留，可继续处理）。 */ pendingDedup?: boolean }
 export interface PlainFolder { path: string; name: string; folder: string }
 export type MonitorRefreshReason = 'manual' | 'focus' | 'auto' | 'watch' | 'config';
 export interface MonitorSnapshot {
@@ -236,7 +287,7 @@ export interface InitPreviewEntry { name: string; files: number; bytes: number; 
 export interface InitWarning { text: string; values?: number[] }
 export interface InitPreview { entries: InitPreviewEntry[]; totalFiles: number; totalBytes: number; existingIgnore: boolean; truncated: boolean; warnings: InitWarning[] }
 export interface InitRequest { templateId: string | null; include: string[]; message: string; remotes: Partial<Record<Platform, string>> }
-export type SyncConfigPatch = { addFolder?: string; removeFolder?: string; settings?: Partial<SyncSettings>; proxy?: { github: ProxySetting }; rules?: PathRule[]; repoProxy?: { repo: string; proxy: ProxySetting | null } };
+export type SyncConfigPatch = { addFolder?: string; removeFolder?: string; settings?: Partial<SyncSettings>; proxy?: { github: ProxySetting }; rules?: PathRule[]; repoProxy?: { repo: string; proxy: ProxySetting | null }; duplicateRemote?: DuplicateRemotePatch };
 export interface RemoteCreateOptions { name: string; isPrivate: boolean; description: string }
 export interface RemoteCreateResult { ok: boolean; created: boolean; url?: string; message: string }
 export interface DetectedProxy { found: boolean; source?: 'system' | 'git'; type: 'http' | 'socks5'; host: string; port: number }

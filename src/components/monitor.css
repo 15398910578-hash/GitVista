@@ -104,3 +104,8 @@
 .init-result .init-ok { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: calc(15px * var(--ui-font-scale, 1)); font-weight: 600; }
 .init-wizard .init-error { margin: 0 16px; padding: 7px 10px; border-radius: var(--radius); background: var(--red-bg); color: var(--red); white-space: pre-wrap; word-break: break-word; max-height: 110px; overflow: auto; }
 .init-wizard footer { display: flex; justify-content: flex-end; align-items: center; gap: 9px; padding: 10px 16px; border-top: 1px solid var(--border); }
+
+/* 重复远程：策略下拉与「待处理」徽标 */
+.dedup-policy { display: flex; align-items: center; gap: 8px; }
+.dedup-policy select { padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--input); color: var(--text); font: inherit; }
+.monitor-dedup { border-color: color-mix(in srgb, var(--yellow) 50%, transparent); color: var(--yellow); }

@@ -45,6 +45,21 @@ GitVista 已经把通用 Git 客户端最费力的部分做好了：多仓库发
 - 保存后立即生效；自定义字体名会做安全过滤（剔除引号等可注入字符），只影响本应用显示
 - 实现上是覆盖界面/等宽两个 CSS 变量，跟随 Windows 默认时使用系统字体栈（Segoe UI + 微软雅黑回退）
 
+## 重复远程合并（2026-12-14 完成）
+
+按《重复远程合并（Duplicate Remote Merge）开发需求 v1.2》实现：
+
+- **检测**：打开一键同步窗口时自动检测当前仓库；监控设置里可「立即检查」扫描全部监控仓库。归一化规则：去掉末尾 `/` 与 `.git`、主机与用户名转小写、scp 风格展开为标准路径；比较键只含「主机 + 路径」，协议、端口、用户名、凭据都不参与（`remote -v` 输出已应用 insteadOf 重写、凭据已脱敏，均按最终地址比较，属预期行为）。
+- **询问与合并**：模态弹窗逐个询问（标题带「第 N / M 个」），默认保留约定名 `github` / `gitee`，其次当前上游，都不满足取字典序第一个且不设主按钮；保留非约定名必须过二次确认（两条后果：失去该平台推送能力、下次绑定会重建重复远程），且不允许勾选「记住我的选择」。取消 / Esc / 点击遮罩只影响当前仓库，仓库标记「待处理」（监控列表显示黄色徽标），同批次其他仓库照常。
+- **疑似相同组**：协议不同、主机路径相同（如 https 与 ssh 指向同一仓库）→ 弹窗单独标出协议差异并附「暂不合并」；任何策略下都不自动合并，已知悉后不再询问但推送列表标注持续显示，可在设置中重新检查。
+- **策略**（监控设置 → 重复远程）：每次询问（默认）/ 自动保留约定名（一键同步前自动合并常规组，疑似组仍询问）/ 只标记不处理。
+- **记住的决定**：勾选「记住我的选择」后按 `仓库|主机|路径` 落盘；重复组复活（如 bind 重建同名远程）时不再询问，一键同步前自动套用；设置面板可删除已记住的决定、恢复关闭检查的仓库。
+- **合并事务**：`git-service.mergeDuplicateRemotes()` 在 `serialized()` 写入队列内一次完成「校验 → 记录地址 → 移除 keep → `git remote rename` → `fetch` → 失败按记录地址回滚」，跟踪关系由 rename 自动改写，不会留下悬空分支；前置校验用 `get-url --all`（多 pushurl 远程的隐藏地址不可见时拒绝合并）。合并后 `sync-config.json` 的平台绑定同步更新。
+- **推送列表协议标注**：每个已绑定远程显示红绿 + 文字徽标（红 = SSH，绿 = HTTPS / HTTP，git:// 与本地路径用中性灰；红绿是传输协议标注、不代表异常，图例中有说明）；存在疑似相同组时列表上方显示「存在指向同一仓库但协议不同的远程，点击查看」。
+- **排除条件**：bare、子模块、merge / rebase 等操作进行中、正在一键同步、用户关闭检查、读取失败（记日志）——一律不提示。
+
+实现落点：`electron/remote-dedup-service.ts`（分组 / 策略 / 编排，纯函数可单测）、`electron/git-service.ts`（`mergeDuplicateRemotes` 事务、协议解析、地址归一化）、`src/components/DuplicateRemotePrompt.tsx`（弹窗）、SyncDialog 协议标注与弹窗宿主、MonitorSection 设置面板；配置字段 `settings.duplicateRemotePolicy` 与 `duplicateRemoteDecisions` / `dismissedSuspectGroups` / `duplicateRemoteDisabledRepos` / `duplicateRemotePendingRepos`（`updateSyncConfig` 白名单已同步，专项回归覆盖）。
+
 ## P2 阶段（已完成 2026-12-14）
 
 - **提交信息模板**（文档 3.2 P2）：设置 → Git 与提交 → 提交信息模板，一行一条（内置 Conventional Commits 前缀 feat:/fix:/docs:/style:/refactor:/perf:/test:/chore:）；提交区的「模板」下拉可快速插入，空行忽略
